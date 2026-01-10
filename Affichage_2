@@ -1,0 +1,28 @@
+from direct.gui.DirectGui import DirectFrame, DirectButton, DirectLabel, OnscreenText
+from direct.showbase.ShowBase import ShowBase
+from panda3d.core import TextNode
+
+class Affichage(ShowBase):
+    def __init__(self):
+        super().__init__()
+        
+        self.menu_principal = DirectFrame(frameColor=(0, 0, 0, 0.5),
+                                          frameSize=(-0.6, 0.6, -0.6, 0.8),
+                                          pos=(0, 0, 0))
+        
+        self.titre = OnscreenText(text="Zombie Village",parent=self.menu_principal,
+                                  pos=(0, 0.5), scale=0.15,fg=(1, 1, 1, 1))
+        
+        self.bouton_jouer = DirectButton(text="jouer",parent=self.menu_principal,
+                                     scale=0.1,pos=(0, 0, 0.1),command=self.lancer_jeu)
+        
+        self.disableMouse()
+    def lancer_jeu(self):
+
+        print("chargement...")
+        self.menu_principal.hide()
+        
+
+
+app = Affichage()
+app.run()
