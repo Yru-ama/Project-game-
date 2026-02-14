@@ -1,7 +1,23 @@
 from direct.showbase.ShowBase import ShowBase
 from panda3d.core import Vec3
 from panda3d.core import ClockObject
-from direct.task import Task    
+from direct.task import Task   
+from direct.showbase.DirectObject import DirectObject
+from panda3d.core import globalClock   
+import simplepbr
+import gltf
+
+keymap = {
+    "avancer": False,
+    "reculer": False,
+    "gauche": False,
+    "droit": False,
+    "sauter": False,
+    "attaquer": False,
+    "utiliser": False,
+}
+def set_key(key, value):
+    keymap[key] = value     
 
 
 class Joueur:
@@ -9,17 +25,18 @@ class Joueur:
         #position et orientation de l'utilisateur
         self.position = Vec3(0,0,0)
         self.rotation = Vec3(0,0,0) #orientation du joeur(x,y,z)#
-        
+    
         #deplacement et mouvement
         self.vitesse = 5        #vitesse initiale
         self.direction= Vec3(0,1,0) #orientation initiale du perso #
-        
+        self.acceleration= Vec3(0,0,0)
+
         #options du saut
         self.saut= False
         self.vitesse_verticale = 0
         
         #Camera
-        self.camera.reparentTo(self.player)
+        self.camera.reparentTo(self.Joueur)
         self.camera.setPos(0, 0, 1.6) #cale la camera a la hauteur des yeux#
         self.camera_pitch=0
         self.mouse_sensitivity = 0.2 #changer la sensi#
@@ -30,34 +47,59 @@ class Joueur:
         self.santé = 100
         self.nom = ""
        
-       
-        avancer=1
-        reculer=-1 #ou decaler à gauche
+       #commandes de deplacement
+        self.accept("fleche_haut", set_key, ["avancer", True]) #fleche haut pour avancer
+        self.accept("fleche_haut-up", set_key, ["avancer", False]) #fleche haut relachée
+        self.accept("fleche_bas", set_key, ["reculer", True])   
+        self.accept("fleche_bas-up", set_key, ["reculer", False])
+        self.accept("fleche_gauche", set_key, ["gauche", True])
+        self.accept("fleche_gauche-up", set_key, ["gauche", False])
+        self.accept("fleche_droite", set_key, ["droit", True])
+        self.accept("fleche_droite-up", set_key, ["droit", False])
+        self.accept("espace", set_key, ["sauter", True])
+        self.accept("espace-up", set_key, ["sauter", False])
+
+
        
        #equation pour le deplacement 
-        def __deplacement__(self,direction,dt):
-             Joueur.setY(Joueur,avancer*dt*Joueur.vitesse)
-             Joueur.setY(Joueur,reculer*dt*Joueur.vitesse)
-             
-             Joueur.setX(Joueur,avancer*dt*Joueur.vitesse)
-             Joueur.setX(Joueur,reculer*dt*Joueur.vitesse)   
+        def deplacement(self,direction,dt):
+              
+            if keymap["avancer"]:
+                self.acceleration.x= self.vitesse * dt
+            if keymap["reculer"]:
+                self.acceleration.x= -self.vitesse * dt
+            if keymap["gauche"]:
+                self.acceleration.y= -self.vitesse * dt
+            if keymap["droit"]:
+                self.acceleration.y=  self.vitesse * dt
+            self.position += self.acceleration
+            
          
         #capacité de sauter   
-        def __sauter__(self):
-                pass
-            
-        
+        def sauter(self):
+            pass
+
         #point de vue du joueur
-        def __tourner__(self,x,y):
-            Joueur.setH(player.getH() - mouse_dx * sensitivity)
+        def tourner(self,x,y):
+            Joueur.setH(Joueur.getH() - mouse_dx * self.mouse_sensitivity)
             self.rotation.y +=y
             self.camera.setHpr(self.rotation)
         
-        def __update__(self,dt):
-            pass
-        
-        
+        def interagir(self):
+             self.accept("mouse1", set_key, ["attaquer", True])
+             self.accept("mouse1-up", set_key, ["attaquer", False]) 
+             self.accept("e", set_key, ["utiliser", True])
+             self.accept("e-up", set_key, ["utiliser", False])
 
+
+
+
+        def __update__(self,task):
+            dt = globalClock.getDt()
+            self.__deplacement__(self.direction,dt)
+            self.__sauter__()
+            return Task.cont
+        
         
 class MOB:
     def __init__(self):
@@ -83,6 +125,18 @@ def __attaquer__(self, cible, quantité):
     if cible.santé <0:
         cible.santé = 0
 
+class Objet:
+    def __init__(self):
+          self.position = Vec3(0,0,0)
+          self.rotation = Vec3(0,0,0)
+          self.type="soin" #type d'objet (soin, arme, etc)
+          self.valeur=20   #valeur de l'objet (quantité de soin, puissance de l'arme, etc)
+          
+    def __utiliser__(self, joueur):
+          if self.type=="arme":
+              if keymap["Attaquer"]:
+                    pass  #logique d'attaque avec l'arme  
+                
 
 
 
