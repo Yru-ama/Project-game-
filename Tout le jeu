@@ -3,13 +3,24 @@ from panda3d.core import Vec3
 from panda3d.core import ClockObject
 from direct.task import Task   
 from direct.showbase.DirectObject import DirectObject
-from panda3d.core import globalClock   
-import simplepbr
-import gltf
+from direct.showbase.ShowBaseGlobal import globalClock  
+from panda3d.core import AmbientLight, DirectionalLight
+
+
 from direct.gui.DirectGui import DirectFrame, DirectButton, DirectLabel, OnscreenText
 from direct.showbase.ShowBase import ShowBase
 from direct.gui.OnscreenImage import OnscreenImage
 from panda3d.core import TextNode
+
+class Jeu(ShowBase):
+    def __init__(self):
+        super().__init__()
+        self.disableMouse()
+        self.joueur = Joueur()
+        self.mobs = []
+        self.objets = []
+        self.taskMgr.add(self.update, "update")
+ 
 
 class Joueur:
     def __init__(self):
@@ -142,12 +153,13 @@ class Objet:
 
 class Affichage(ShowBase):
     def __init__(self):
+        super().__init__()
         
     
 
         self.accept("escape", self.userExit)
 
-        self.music_menu=self.loader.loadSfx("../Son/cinematic-boom-pack-424570.mp3")
+        self.music_menu=self.loader.loadSfx("Son/cinematic-boom-pack-424570.mp3")
         self.music_menu.setLoop(True)
         self.music_menu.play()
 
@@ -155,7 +167,7 @@ class Affichage(ShowBase):
                                           frameSize=(-0.6, 0.6, -0.6, 0.8),
                                           pos=(0, 0, 0))
         
-        self.background = OnscreenImage(image='fond2.png', parent=self.render2d,
+        self.background = OnscreenImage(image='Image/fond2.png', parent=self.render2d,
                                         pos=(0, 0, 0),scale=(1.77, 1, 1))
 
         self.titre = OnscreenText(text="Zombie Village",parent=self.menu_principal,
@@ -170,16 +182,28 @@ class Affichage(ShowBase):
     def lancer_jeu(self):
 
         print("Le jeu commence!")
+        #chargement de la map et des autres modeles du jeu
+        self.lobby = self.loader.loadModel("lobby_jeu.glb")
+        self.lobby.reparentTo(self.render)
+        self.cam.setPos(0, 30,-40 )
+        self.cam.lookAt(self.lobby)
+        self.lobby.setScale(3)
+
+        alight = AmbientLight('alight')
+        alight.setColor((0.5, 0.5, 0.5, 1))
+        alnp = self.render.attachNewNode(alight)
+        self.render.setLight(alnp)
+
         self.menu_principal.hide()
         self.background.hide()
         self.music_menu.stop()
 
-        #on peut ajouter le code pour lancer le jeu ici
+    
     
     def option(self):
         self.menu_principal.hide()
         self.background.hide()
-        self.background = OnscreenImage(image='fond2.png', parent=self.render2d,
+        self.background = OnscreenImage(image='Image/fond2.png', parent=self.render2d,
                                         pos=(0, 0, 0),scale=(1.77, 1, 1))
         
         self.menu_option = DirectFrame(frameColor=(0, 0, 0, 0.5),

@@ -3,7 +3,6 @@ from direct.showbase.ShowBase import ShowBase
 from direct.gui.OnscreenImage import OnscreenImage
 from panda3d.core import TextNode
 
-
 class Affichage(ShowBase):
     def __init__(self):
         super().__init__()
@@ -37,7 +36,8 @@ class Affichage(ShowBase):
         self.background.hide()
         self.music_menu.stop()
 
-        #on peut ajouter le code pour lancer le jeu ici
+        Mynode = self.loader.loadModel("lobby jeu.glb")
+        Mynode.reparentTo(self.render)
     
     def option(self):
         self.menu_principal.hide()
