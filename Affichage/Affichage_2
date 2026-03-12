@@ -17,7 +17,7 @@ class Affichage(ShowBase):
                                           frameSize=(-0.6, 0.6, -0.6, 0.8),
                                           pos=(0, 0, 0))
         
-        self.background = OnscreenImage(image='fond2.png', parent=self.render2d,
+        self.background = OnscreenImage(image='Image/fond2.png', parent=self.render2d,
                                         pos=(0, 0, 0),scale=(1.77, 1, 1))
 
         self.titre = OnscreenText(text="Zombie Village",parent=self.menu_principal,
