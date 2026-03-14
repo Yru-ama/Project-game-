@@ -30,6 +30,8 @@ def _charger_modele_avec_fallback(loader, chemin_principal, fallback="models/smi
     """
     try:
         model = loader.loadModel(chemin_principal)
+        if not model or model.isEmpty():
+            raise RuntimeError(f"Fallback introuvable : {fallback}")
         if model and model.getNumChildren() >= 0:
             print(f"[OK] Modele charge : {chemin_principal}")
             return model, False
@@ -258,7 +260,7 @@ class MondeJeu:
         # Avertissement assets manquants 
         warnings = []
         if perso_fallback:
-            warnings.append("character-b.glb : texture-b.png manquante dans /Textures/")
+            warnings.append("personnage introuvable")
         if map_fallback:
             warnings.append("lobby_jeu.glb introuvable - map de remplacement utilisée")
 
@@ -406,7 +408,7 @@ class MondeJeu:
                     chemin = (self.chemin_perso_fallback
                               if self.chemin_perso_fallback
                               else self.chemin_perso)
-                    model = self.app.loader.loadModel(chemin)
+                    model, _ = _charger_modele_avec_fallback(self.app.loader, chemin, "models/smiley")
                     if model:
                         model.reparentTo(self.app.render)
                         self.autres_joueurs_models[j_id] = model
