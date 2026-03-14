@@ -68,16 +68,17 @@ class MondeJeu:
         chemin_carte      = Filename.fromOsSpecific(
             os.path.join(dossier_parent, "lobby_jeu.glb"))
         self.chemin_perso = Filename.fromOsSpecific(
-            os.path.join(dossier_parent, "character-b.glb"))
+            os.path.join(dossier_parent, "Perso.glb"))
 
         # ── Map ───────────────────────────────────────────────────────────────
         self.map, map_fallback = _charger_modele_avec_fallback(
             self.app.loader, chemin_carte, "models/environment"
         )
+        self.map.setScale(6)
         self.map.reparentTo(self.app.render)
         self.map.setCollideMask(BitMask32.bit(1))
         if map_fallback:
-            self.map.setScale(2)
+            self.map.setScale(3)
             print("[INFO] Map de remplacement chargee (environment).")
 
         # ── Joueur ────────────────────────────────────────────────────────────
