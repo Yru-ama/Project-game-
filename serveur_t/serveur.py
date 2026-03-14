@@ -1,87 +1,57 @@
-"""import socket
-import threading
-import json
-
-HOST = '127.0.0.1' # Adresse locale
-PORT = 5555
-
-joueurs = {} # Dictionnaire pour stocker les positions des joueurs
-
-def gerer_client(conn, addr, joueur_id):
-    print(f"Nouveau joueur connecté : {joueur_id} ({addr})")
-    
-    # Position de départ par défaut
-    joueurs[joueur_id] = {"x": 0, "y": 0, "z": 0, "h": 0}
-    
-    # Envoi de l'ID au joueur
-    conn.send(str(joueur_id).encode('utf-8'))
-    
-    while True:
-        try:
-            # Recevoir les données du joueur (sa position)
-            data = conn.recv(1024).decode('utf-8')
-            if not data:
-                break
-            
-            # Mettre à jour la position
-            position = json.loads(data)
-            joueurs[joueur_id] = position
-            
-            # Renvoyer la position de TOUS les joueurs
-            conn.send(json.dumps(joueurs).encode('utf-8'))
-            
-        except:
-            break
-
-    print(f"Joueur déconnecté : {joueur_id}")
-    del joueurs[joueur_id]
-    conn.close()
-
-def demarrer_serveur():
-    serveur = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    serveur.bind((HOST, PORT))
-    serveur.listen()
-    print(f"Serveur démarré sur {HOST}:{PORT}. En attente de joueurs...")
-    
-    compteur_id = 1
-    while True:
-        conn, addr = serveur.accept()
-        thread = threading.Thread(target=gerer_client, args=(conn, addr, compteur_id))
-        thread.start()
-        compteur_id += 1
-
-if __name__ == "__main__":
-    demarrer_serveur()"""
-
 import socket
 import threading
 import json
 
-HOST = '127.0.0.1'
-PORT = 5555
+HOST         = '127.0.0.1'
+PORT         = 5555
+MAX_JOUEURS  = 4
 
 joueurs      = {}   # { id: {"x","y","z","h"} }
-joueurs_lock = threading.Lock()
+connections  = {}   # { id: conn }
+lock         = threading.Lock()
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Diffuse le snapshot à TOUS les clients connectés
+# ─────────────────────────────────────────────────────────────────────────────
+def broadcast(snapshot):
+    data = (json.dumps(snapshot) + "\n").encode('utf-8')
+    for cid, conn in list(connections.items()):
+        try:
+            conn.sendall(data)
+        except OSError:
+            pass   # gerer_client
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Thread par joueur
+# ─────────────────────────────────────────────────────────────────────────────
 def gerer_client(conn, addr, joueur_id):
     print(f"[+] Joueur {joueur_id} connecté depuis {addr}")
 
-    with joueurs_lock:
-        joueurs[joueur_id] = {"x": 0.0, "y": 0.0, "z": 0.0, "h": 0.0}
+    with lock:
+        joueurs[joueur_id]     = {"x": 0.0, "y": 0.0, "z": 0.0, "h": 0.0}
+        connections[joueur_id] = conn
 
-    # Envoyer l'ID au client
-    conn.send(str(joueur_id).encode('utf-8'))
+    # Envoyer l'ID au client (terminer par \n pour éviter toute ambiguïté)
+    try:
+        conn.sendall((str(joueur_id) + "\n").encode('utf-8'))
+    except OSError as e:
+        print(f"[!] Impossible d'envoyer l'ID à {joueur_id} : {e}")
+        with lock:
+            joueurs.pop(joueur_id, None)
+            connections.pop(joueur_id, None)
+        conn.close()
+        return
 
     buffer = ""
     try:
         while True:
-            data = conn.recv(1024).decode('utf-8')
-            if not data:
+            data = conn.recv(4096).decode('utf-8')
+            if not data:          
                 break
 
             buffer += data
-            # Traiter chaque message terminé par \n
             while "\n" in buffer:
                 ligne, buffer = buffer.split("\n", 1)
                 ligne = ligne.strip()
@@ -89,22 +59,29 @@ def gerer_client(conn, addr, joueur_id):
                     continue
                 try:
                     position = json.loads(ligne)
-                    with joueurs_lock:
+                    with lock:
                         joueurs[joueur_id] = position
-                        snapshot = dict(joueurs)   # copie pour éviter le deadlock
+                        snapshot = dict(joueurs)   
 
-                    # Renvoyer la position de TOUS les joueurs
-                    conn.send((json.dumps(snapshot) + "\n").encode('utf-8'))
+                    # Diffuser à tous les joueurs
+                        broadcast(snapshot)
+
                 except json.JSONDecodeError:
-                    pass
+                    pass   # message corrompu → on l'ignore
 
     except (ConnectionResetError, BrokenPipeError, OSError):
         pass
     finally:
         print(f"[-] Joueur {joueur_id} déconnecté.")
-        with joueurs_lock:
+        with lock:
             joueurs.pop(joueur_id, None)
+            connections.pop(joueur_id, None)
+            snapshot = dict(joueurs)
+
+        # Pour fair disparaitre le joueur chez les autres
+        broadcast(snapshot)
         conn.close()
+
 
 
 def demarrer_serveur():
@@ -112,11 +89,24 @@ def demarrer_serveur():
     serveur.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     serveur.bind((HOST, PORT))
     serveur.listen()
-    print(f"[SERVEUR] En écoute sur {HOST}:{PORT} — En attente de joueurs...")
+    print(f"[SERVEUR] En écoute sur {HOST}:{PORT} — {MAX_JOUEURS} joueurs max")
 
     compteur_id = 1
     while True:
         conn, addr = serveur.accept()
+
+        with lock:
+            nb_joueurs = len(joueurs)
+
+        if nb_joueurs >= MAX_JOUEURS:
+            print(f"[SERVEUR] Refus de {addr} : serveur plein ({MAX_JOUEURS}/{MAX_JOUEURS})")
+            try:
+                conn.sendall(b"FULL\n")
+            except OSError:
+                pass
+            conn.close()
+            continue
+
         t = threading.Thread(
             target=gerer_client,
             args=(conn, addr, compteur_id),

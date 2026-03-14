@@ -92,8 +92,6 @@ class MenuPrincipal:
             align=TextNode.ARight,
         )
 
-    # ─────────────────────────────────────────────────────────────────────────
-
     def clic_jouer(self):
         self._set_statut("Connexion en cours...", couleur=(1, 0.8, 0.2, 1))
         self.bouton_jouer["state"] = 1
@@ -104,24 +102,41 @@ class MenuPrincipal:
     def _tenter_connexion(self, task):
         """
         Sépare clairement :
-        - les erreurs RÉSEAU  (ConnectionRefusedError, timeout, OSError)
+        - les erreurs RÉSEAU  (ConnectionRefusedError, timeout, OSError, serveur plein)
         - les erreurs JEU     (assets manquants, etc.) → propagées via callback
         """
         sock      = None
         joueur_id = None
 
-        # ── 1. Connexion TCP uniquement ───────────────────────────────────────
+        # Connexion TCP 
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(TIMEOUT_CONNEXION)
             sock.connect((SERVEUR_HOST, SERVEUR_PORT))
 
-            joueur_id = sock.recv(1024).decode('utf-8').strip()
-            if not joueur_id:
-                raise ValueError("Le serveur n'a pas envoye d'ID.")
+            # Lit l'ID 
+            raw = b""
+            while b"\n" not in raw:
+                chunk = sock.recv(64)
+                if not chunk:
+                    raise ValueError("Le serveur a fermé la connexion sans envoyer d'ID.")
+                raw += chunk
 
-            print(f"[MENU] Connexion reussie - ID : {joueur_id}")
-            self._set_statut(f"Connecte ! ID : {joueur_id}", couleur=(0.2, 1, 0.2, 1))
+            joueur_id = raw.split(b"\n")[0].decode('utf-8').strip()
+
+            # Serveur plein ?
+            if joueur_id == "FULL":
+                self._erreur_reseau(
+                    "Serveur complet (4 joueurs max).\nReessayez plus tard."
+                )
+                sock.close()
+                return task.done
+
+            if not joueur_id:
+                raise ValueError("Le serveur n'a pas envoyé d'ID valide.")
+
+            print(f"[MENU] Connexion réussie — ID : {joueur_id}")
+            self._set_statut(f"Connecté ! ID : {joueur_id}", couleur=(0.2, 1, 0.2, 1))
             sock.setblocking(False)
             self.socket = sock
 
@@ -132,23 +147,26 @@ class MenuPrincipal:
             return task.done
         except socket.timeout:
             self._erreur_reseau(
-                f"Delai depasse ({TIMEOUT_CONNEXION}s).\nServeur inaccessible."
+                f"Délai dépassé ({TIMEOUT_CONNEXION}s).\nServeur inaccessible."
             )
             return task.done
         except OSError as e:
-            self._erreur_reseau(f"Erreur reseau : {e}")
+            self._erreur_reseau(f"Erreur réseau : {e}")
+            return task.done
+        except ValueError as e:
+            self._erreur_reseau(str(e))
+            if sock:
+                sock.close()
             return task.done
 
-        # ── 2. Lancement du monde (erreurs d'assets séparées) ─────────────────
+        # Lancement du monde 
         try:
             self.cacher()
             self.callback(sock, joueur_id)
 
         except Exception as e:
-            # Erreur côté jeu (assets manquants, etc.) → afficher clairement
             print(f"[MONDE] Erreur au chargement : {e}")
             self._erreur_jeu(str(e))
-            # Fermer le socket proprement si le monde n'a pas pu démarrer
             try:
                 sock.close()
             except Exception:
@@ -156,17 +174,14 @@ class MenuPrincipal:
 
         return task.done
 
-    # ─────────────────────────────────────────────────────────────────────────
-
     def _erreur_reseau(self, message):
-        print(f"[MENU] Echec reseau : {message}")
+        print(f"[MENU] Échec réseau : {message}")
         self._set_statut(message, couleur=(1, 0.3, 0.3, 1))
         self.bouton_jouer["state"] = 0
         self.background.show()
         self.frame.show()
 
     def _erreur_jeu(self, message):
-        """Erreur après connexion réussie (assets, etc.)"""
         self._set_statut(
             f"Erreur au chargement :\n{message[:80]}",
             couleur=(1, 0.5, 0.1, 1)

@@ -31,7 +31,6 @@ def _charger_modele_avec_fallback(loader, chemin_principal, fallback="models/smi
     try:
         model = loader.loadModel(chemin_principal)
         if model and model.getNumChildren() >= 0:
-            # Vérification légère : le nœud existe
             print(f"[OK] Modele charge : {chemin_principal}")
             return model, False
     except Exception as e:
@@ -49,6 +48,7 @@ class MondeJeu:
         self.mon_id                = str(joueur_id)
         self.autres_joueurs_models = {}
         self._recv_buffer          = ""
+        self._connecte             = True   
 
         self.sante   = 100
         self.vitesse = 8.0
@@ -130,7 +130,7 @@ class MondeJeu:
         self.app.taskMgr.add(self.update_reseau,    "update_reseau")
         self.app.taskMgr.add(self._update_hud_task, "update_hud")
 
-        print(f"[JEU] Joueur #{self.mon_id} pret  |  ZQSD = deplacer  |  Echap = liberer souris")
+        print(f"[JEU] Joueur #{self.mon_id} prêt  |  ZQSD = déplacer  |  Échap = libérer souris")
 
     # =========================================================================
     # SOURIS
@@ -239,7 +239,7 @@ class MondeJeu:
                      align=TextNode.ACenter, parent=a2d)
 
         self.hud_aide = OnscreenText(
-            text="ZQSD : deplacer   |   Souris : orienter   |   Echap : liberer curseur",
+            text="ZQSD : déplacer   |   Souris : orienter   |   Échap : libérer curseur",
             pos=(-1.68, 0.91), scale=0.036,
             fg=(1,1,1,0.80), shadow=(0,0,0,0.6),
             align=TextNode.ALeft, parent=a2d)
@@ -247,19 +247,19 @@ class MondeJeu:
             5.0, lambda t: (self.hud_aide.hide(), t.done)[1], "cacher_aide")
 
         self.hud_notif = OnscreenText(
-            text=f"Connecte en tant que Joueur #{self.mon_id}",
+            text=f"Connecté en tant que Joueur #{self.mon_id}",
             pos=(0, 0.65), scale=0.055,
             fg=HUD_VERT, shadow=(0,0,0,0.9),
             align=TextNode.ACenter, parent=a2d)
         self.app.taskMgr.doMethodLater(
             4.0, lambda t: (self.hud_notif.hide(), t.done)[1], "cacher_notif")
 
-        # ── Avertissement assets manquants ────────────────────────────────────
+        # Avertissement assets manquants 
         warnings = []
         if perso_fallback:
             warnings.append("character-b.glb : texture-b.png manquante dans /Textures/")
         if map_fallback:
-            warnings.append("lobby_jeu.glb introuvable - map de remplacement utilisee")
+            warnings.append("lobby_jeu.glb introuvable - map de remplacement utilisée")
 
         if warnings:
             self.hud_warn = OnscreenText(
@@ -278,7 +278,8 @@ class MondeJeu:
         self.hud_vie_texte.setText(f"PV  {self.sante} / 100")
         x, y, z = self.joueur.getX(), self.joueur.getY(), self.joueur.getZ()
         self.hud_pos.setText(f"X: {x:.1f}  Y: {y:.1f}  Z: {z:.1f}")
-        self.hud_joueurs.setText(f"Joueurs en ligne : {1 + len(self.autres_joueurs_models)}")
+        total = 1 + len(self.autres_joueurs_models)
+        self.hud_joueurs.setText(f"Joueurs en ligne : {total}")
         return task.cont
 
     # =========================================================================
@@ -328,6 +329,10 @@ class MondeJeu:
     # =========================================================================
 
     def update_reseau(self, task):
+        if not self._connecte:
+            return task.done
+
+        # ── Envoi de la position locale ───────────────────────────────────────
         try:
             ma_pos = {
                 "x": round(self.joueur.getX(), 2),
@@ -339,29 +344,64 @@ class MondeJeu:
         except (BlockingIOError, OSError):
             pass
 
+        # ── Réception des mises à jour (broadcast du serveur) ─────────────────
         try:
             readable, _, _ = select.select([self.client_socket], [], [], 0)
             if readable:
                 chunk = self.client_socket.recv(4096).decode('utf-8')
-                if chunk:
-                    self._recv_buffer += chunk
-                    while "\n" in self._recv_buffer:
-                        ligne, self._recv_buffer = self._recv_buffer.split("\n", 1)
-                        if ligne.strip():
-                            self._traiter_donnees(ligne)
+                if not chunk:
+                    # Le serveur a coupé la connexion
+                    self._on_deconnexion()
+                    return task.done
+                self._recv_buffer += chunk
+                while "\n" in self._recv_buffer:
+                    ligne, self._recv_buffer = self._recv_buffer.split("\n", 1)
+                    if ligne.strip():
+                        self._traiter_donnees(ligne)
         except (BlockingIOError, OSError):
             pass
 
         return task.cont
 
+    def _on_deconnexion(self):
+        """Appelé quand le serveur ferme la connexion."""
+        self._connecte = False
+        print("[RESEAU] Déconnecté du serveur.")
+        # Supprimer tous les modèles des autres joueurs
+        for j_id, model in list(self.autres_joueurs_models.items()):
+            model.removeNode()
+        self.autres_joueurs_models.clear()
+        # Afficher un message HUD
+        try:
+            OnscreenText(
+                text="Déconnecté du serveur",
+                pos=(0, 0),
+                scale=0.08,
+                fg=(1, 0.2, 0.2, 1),
+                shadow=(0, 0, 0, 0.9),
+                align=TextNode.ACenter,
+                parent=self.app.aspect2d,
+            )
+        except Exception:
+            pass
+
     def _traiter_donnees(self, data_str):
         try:
             tous = json.loads(data_str)
+
+            # Supprimer les modèles des joueurs qui ont quitté 
+            ids_recus = {str(k) for k in tous.keys() if str(k) != self.mon_id}
+            for j_id in list(self.autres_joueurs_models.keys()):
+                if j_id not in ids_recus:
+                    self.autres_joueurs_models[j_id].removeNode()
+                    del self.autres_joueurs_models[j_id]
+                    print(f"[RESEAU] Joueur {j_id} a quitté la partie.")
+
+            # Ajouter / mettre à jour les autres joueurs 
             for j_id, pos in tous.items():
                 if str(j_id) == self.mon_id:
                     continue
                 if j_id not in self.autres_joueurs_models:
-                    # Utiliser le fallback si le vrai perso n'a pas pu charger
                     chemin = (self.chemin_perso_fallback
                               if self.chemin_perso_fallback
                               else self.chemin_perso)
@@ -369,10 +409,11 @@ class MondeJeu:
                     if model:
                         model.reparentTo(self.app.render)
                         self.autres_joueurs_models[j_id] = model
-                        print(f"[RESEAU] Joueur {j_id} apparu.")
+                        print(f"[RESEAU] Joueur {j_id} est apparu.")
                 if j_id in self.autres_joueurs_models:
                     self.autres_joueurs_models[j_id].setPos(
                         pos["x"], pos["y"], pos["z"])
                     self.autres_joueurs_models[j_id].setH(pos["h"])
+
         except json.JSONDecodeError:
             pass
