@@ -1,6 +1,5 @@
 import os
 import json
-import socket
 import select
 import math
 
@@ -8,6 +7,7 @@ from panda3d.core import (
     Filename, AmbientLight, DirectionalLight,
     CollisionTraverser, CollisionNode, CollisionHandlerQueue,
     CollisionRay, CollisionSphere, CollisionHandlerPusher,
+    CollisionSegment, Point3,
     BitMask32, TextNode, WindowProperties,
 )
 from direct.gui.DirectGui import DirectFrame, OnscreenText
@@ -24,7 +24,7 @@ HUD_GRIS  = (0.65, 0.65, 0.65, 1.0)
 def _charger_modele_avec_fallback(loader, chemin_principal, fallback="models/smiley"):
     """
     Tente de charger chemin_principal.
-    Si le chargement échoue (texture manquante, fichier absent…),
+    Si le chargement échoue ( fichier absent…),
     charge le modèle de remplacement 'fallback' à la place.
     Retourne (modele, est_fallback:bool).
     """
@@ -50,7 +50,7 @@ class MondeJeu:
         self.mon_id                = str(joueur_id)
         self.autres_joueurs_models = {}
         self._recv_buffer          = ""
-        self._connecte             = True   
+        self._connecte             = True
 
         self.sante   = 100
         self.vitesse = 8.0
@@ -61,6 +61,17 @@ class MondeJeu:
         self.pitch = -10.0
         self.mouse_sensibilite = 40.0
         self._souris_capturee  = False
+        self._mouse_prev_x     = 0.0   # position souris frame précédente
+        self._mouse_prev_y     = 0.0
+
+        # ── Caméra TPS : paramètres ───────────────────────────────────────────
+        self.camera_dist        = 6.0    # distance courante
+        self.camera_dist_cible  = 6.0    # distance cible (zoom molette)
+        self.CAMERA_DIST_MIN    = 1.5    # zoom maximum (avant)
+        self.CAMERA_DIST_MAX    = 12.0   # zoom minimum (arrière)
+        self.CAMERA_PIVOT_Z     = 1.5    # hauteur du point de visée sur le joueur
+        self.camera_pos_lissee  = None   # position interpolée (lissage)
+
         self._capturer_souris()
 
         # ── Chemins ───────────────────────────────────────────────────────────
@@ -68,7 +79,7 @@ class MondeJeu:
         dossier_parent = os.path.dirname(dossier_actuel)
 
         chemin_carte      = Filename.fromOsSpecific(
-            os.path.join(dossier_parent, "lobby_jeu.glb"))
+            os.path.join(dossier_parent, "Lobby_jeu.glb"))
         self.chemin_perso = Filename.fromOsSpecific(
             os.path.join(dossier_parent, "Perso.glb"))
 
@@ -117,7 +128,7 @@ class MondeJeu:
         # ── HUD ───────────────────────────────────────────────────────────────
         self._build_hud(perso_fallback, map_fallback)
 
-        # ── Touches ───────────────────────────────────────────────────────────
+        # ── Touches : déplacement ─────────────────────────────────────────────
         self.app.accept("z",      self.set_dir, ["avant",   True])
         self.app.accept("z-up",   self.set_dir, ["avant",   False])
         self.app.accept("s",      self.set_dir, ["arriere", True])
@@ -128,12 +139,17 @@ class MondeJeu:
         self.app.accept("d-up",   self.set_dir, ["droite",  False])
         self.app.accept("escape", self._toggle_souris)
 
+        # ── Touches : zoom caméra (molette) ───────────────────────────────────
+        self.app.accept("wheel_up",   self._zoom_avant)
+        self.app.accept("wheel_down", self._zoom_arriere)
+
         # ── Tasks ─────────────────────────────────────────────────────────────
         self.app.taskMgr.add(self.mouvement_joueur, "mouvement_joueur")
         self.app.taskMgr.add(self.update_reseau,    "update_reseau")
         self.app.taskMgr.add(self._update_hud_task, "update_hud")
 
-        print(f"[JEU] Joueur #{self.mon_id} prêt  |  ZQSD = déplacer  |  Échap = libérer souris")
+        print(f"[JEU] Joueur #{self.mon_id} prêt")
+        print("[JEU] ZQSD = déplacer  |  Souris = orienter  |  Molette = zoom  |  Échap = libérer souris")
 
     # =========================================================================
     # SOURIS
@@ -145,6 +161,10 @@ class MondeJeu:
         props.setMouseMode(WindowProperties.M_relative)
         self.app.win.requestProperties(props)
         self._souris_capturee = True
+        # Réinitialiser la position mémorisée pour éviter un saut de caméra
+        # au moment de la recapture
+        self._mouse_prev_x = 0.0
+        self._mouse_prev_y = 0.0
 
     def _liberer_souris(self):
         props = WindowProperties()
@@ -164,6 +184,7 @@ class MondeJeu:
     # =========================================================================
 
     def _init_collisions(self):
+        # ── Traverser principal (joueur ↔ map) ────────────────────────────────
         self.cTrav = CollisionTraverser()
 
         sphere = CollisionSphere(0, 0, 1, 0.5)
@@ -185,20 +206,102 @@ class MondeJeu:
         self.sol_handler = CollisionHandlerQueue()
         self.cTrav.addCollider(self.sol_ray_np, self.sol_handler)
 
+        # ── Traverser caméra (séparé pour éviter la double traversée) ─────────
+        # Un segment est recalculé chaque frame : pivot joueur → position caméra.
+        # Si le segment touche la map, la caméra recule avant le mur.
+        self.cTrav_cam = CollisionTraverser()
+
+        cam_seg_node = CollisionNode("cam_seg")
+        cam_seg_node.addSolid(CollisionSegment(Point3(0, 0, 0), Point3(0, 1, 0)))
+        cam_seg_node.setFromCollideMask(BitMask32.bit(1))
+        cam_seg_node.setIntoCollideMask(BitMask32.allOff())
+        self.cam_seg_np      = self.app.render.attachNewNode(cam_seg_node)
+        self.cam_seg_handler = CollisionHandlerQueue()
+        self.cTrav_cam.addCollider(self.cam_seg_np, self.cam_seg_handler)
+
     # =========================================================================
-    # CAMÉRA
+    # CAMÉRA TPS — 3e personne avec zoom, collision et lissage
     # =========================================================================
 
-    def _update_camera(self):
-        dist    = 6.0
+    def _zoom_avant(self):
+        """Molette haut → rapprocher la caméra."""
+        self.camera_dist_cible = max(self.CAMERA_DIST_MIN,
+                                      self.camera_dist_cible - 1.0)
+
+    def _zoom_arriere(self):
+        """Molette bas → éloigner la caméra."""
+        self.camera_dist_cible = min(self.CAMERA_DIST_MAX,
+                                      self.camera_dist_cible + 1.0)
+
+    def _test_collision_camera(self, pivot, cam_cible):
+        """
+        Lance un CollisionSegment du pivot joueur vers la position caméra désirée.
+        Retourne la distance sûre (raccourcie si un mur est détecté).
+        """
+        # Mettre à jour le segment dans le nœud de collision
+        node = self.cam_seg_np.node()
+        node.clearSolids()
+        node.addSolid(CollisionSegment(pivot, cam_cible))
+
+        self.cTrav_cam.traverse(self.app.render)
+
+        dist_max = (cam_cible - pivot).length()
+        if dist_max < 0.001:
+            return dist_max
+
+        if self.cam_seg_handler.getNumEntries() > 0:
+            self.cam_seg_handler.sortEntries()
+            hit_pt = self.cam_seg_handler.getEntry(0).getSurfacePoint(self.app.render)
+            dist_hit = (hit_pt - pivot).length()
+            # Marge de 0.3 unités pour éviter que la caméra colle au mur
+            return max(self.CAMERA_DIST_MIN, dist_hit - 0.3)
+
+        return dist_max
+
+    def _update_camera(self, dt=0.0):
+        # ── 1. Lissage du zoom ────────────────────────────────────────────────
+        # Interpolation exponentielle vers la distance cible
+        self.camera_dist += (self.camera_dist_cible - self.camera_dist) * min(1.0, dt * 10.0)
+
         yaw_r   = math.radians(self.yaw)
         pitch_r = math.radians(self.pitch)
-        dx = -dist * math.sin(yaw_r) * math.cos(pitch_r)
-        dy = -dist * math.cos(yaw_r) * math.cos(pitch_r)
-        dz =  dist * math.sin(-pitch_r) + 1.8
+        dist    = self.camera_dist
+
         pj = self.joueur.getPos()
-        self.app.camera.setPos(pj.x + dx, pj.y + dy, pj.z + dz)
-        self.app.camera.lookAt(pj.x, pj.y, pj.z + 1.0)
+
+        # Point de visée : légèrement au-dessus du centre du joueur
+        pivot = Point3(pj.x, pj.y, pj.z + self.CAMERA_PIVOT_Z)
+
+        # ── 2. Calcul de la position idéale (sphère TPS) ─────────────────────
+        ox = -dist * math.sin(yaw_r) * math.cos(pitch_r)
+        oy = -dist * math.cos(yaw_r) * math.cos(pitch_r)
+        oz =  dist * math.sin(-pitch_r) + self.CAMERA_PIVOT_Z
+        cam_ideale = Point3(pj.x + ox, pj.y + oy, pj.z + oz)
+
+        # ── 3. Collision caméra : réduction si mur entre joueur et caméra ─────
+        # Ignorée si dt==0 (appel depuis __init__, scène pas encore prête)
+        dist_safe = self._test_collision_camera(pivot, cam_ideale) if dt > 0 else dist
+        if dist_safe < dist:
+            ratio = dist_safe / max(dist, 0.001)
+            cam_ideale = Point3(
+                pj.x + ox * ratio,
+                pj.y + oy * ratio,
+                pj.z + oz * ratio,
+            )
+
+        # ── 4. Lissage de la position (évite les saccades) ───────────────────
+        if self.camera_pos_lissee is None:
+            # Initialisation au premier appel
+            self.camera_pos_lissee = [cam_ideale.x, cam_ideale.y, cam_ideale.z]
+        else:
+            fac = min(1.0, dt * 15.0)   # vitesse de rattrapage
+            self.camera_pos_lissee[0] += (cam_ideale.x - self.camera_pos_lissee[0]) * fac
+            self.camera_pos_lissee[1] += (cam_ideale.y - self.camera_pos_lissee[1]) * fac
+            self.camera_pos_lissee[2] += (cam_ideale.z - self.camera_pos_lissee[2]) * fac
+
+        # ── 5. Appliquer la position et orienter vers le pivot ────────────────
+        self.app.camera.setPos(*self.camera_pos_lissee)
+        self.app.camera.lookAt(pivot)
 
     # =========================================================================
     # HUD
@@ -242,7 +345,7 @@ class MondeJeu:
                      align=TextNode.ACenter, parent=a2d)
 
         self.hud_aide = OnscreenText(
-            text="ZQSD : déplacer   |   Souris : orienter   |   Échap : libérer curseur",
+            text="ZQSD : déplacer   |   Souris : orienter   |   Molette : zoom   |   Échap : libérer curseur",
             pos=(-1.68, 0.91), scale=0.036,
             fg=(1,1,1,0.80), shadow=(0,0,0,0.6),
             align=TextNode.ALeft, parent=a2d)
@@ -257,7 +360,7 @@ class MondeJeu:
         self.app.taskMgr.doMethodLater(
             4.0, lambda t: (self.hud_notif.hide(), t.done)[1], "cacher_notif")
 
-        # Avertissement assets manquants 
+        # Avertissement assets manquants
         warnings = []
         if perso_fallback:
             warnings.append("personnage introuvable")
@@ -295,13 +398,19 @@ class MondeJeu:
     def mouvement_joueur(self, task):
         dt = globalClock.getDt()
 
+        # ── Lecture de la souris (delta frame-by-frame) ───────────────────────
         if self._souris_capturee and self.app.mouseWatcherNode.hasMouse():
-            dx = self.app.mouseWatcherNode.getMouseX()
-            dy = self.app.mouseWatcherNode.getMouseY()
+            mx = self.app.mouseWatcherNode.getMouseX()
+            my = self.app.mouseWatcherNode.getMouseY()
+            dx = mx - self._mouse_prev_x
+            dy = my - self._mouse_prev_y
+            self._mouse_prev_x = mx
+            self._mouse_prev_y = my
             self.yaw   -= dx * self.mouse_sensibilite
-            self.pitch  = max(-55.0, min(15.0,
+            self.pitch  = max(-70.0, min(30.0,
                               self.pitch + dy * self.mouse_sensibilite))
 
+        # ── Déplacement ZQSD ─────────────────────────────────────────────────
         if any(self.direction.values()):
             yaw_r = math.radians(self.yaw)
             fx, fy = math.sin(yaw_r), math.cos(yaw_r)
@@ -317,6 +426,7 @@ class MondeJeu:
             self.joueur.setY(self.joueur.getY() + dy_t * self.vitesse * dt)
             self.joueur.setH(-math.degrees(math.atan2(dx_t, dy_t)))
 
+        # ── Collisions sol ───────────────────────────────────────────────────
         self.cTrav.traverse(self.app.render)
         if self.sol_handler.getNumEntries() > 0:
             self.sol_handler.sortEntries()
@@ -324,7 +434,8 @@ class MondeJeu:
                 self.app.render).z
             self.joueur.setZ(sol_z)
 
-        self._update_camera()
+        # ── Mise à jour caméra TPS ───────────────────────────────────────────
+        self._update_camera(dt)
         return task.cont
 
     # =========================================================================
@@ -353,7 +464,6 @@ class MondeJeu:
             if readable:
                 chunk = self.client_socket.recv(4096).decode('utf-8')
                 if not chunk:
-                    # Le serveur a coupé la connexion
                     self._on_deconnexion()
                     return task.done
                 self._recv_buffer += chunk
@@ -370,11 +480,9 @@ class MondeJeu:
         """Appelé quand le serveur ferme la connexion."""
         self._connecte = False
         print("[RESEAU] Déconnecté du serveur.")
-        # Supprimer tous les modèles des autres joueurs
         for j_id, model in list(self.autres_joueurs_models.items()):
             model.removeNode()
         self.autres_joueurs_models.clear()
-        # Afficher un message HUD
         try:
             OnscreenText(
                 text="Déconnecté du serveur",
@@ -391,8 +499,7 @@ class MondeJeu:
     def _traiter_donnees(self, data_str):
         try:
             tous = json.loads(data_str)
-
-            # Supprimer les modèles des joueurs qui ont quitté 
+            # Supprimer les modèles des joueurs qui ont quitté
             ids_recus = {str(k) for k in tous.keys() if str(k) != self.mon_id}
             for j_id in list(self.autres_joueurs_models.keys()):
                 if j_id not in ids_recus:
@@ -400,7 +507,7 @@ class MondeJeu:
                     del self.autres_joueurs_models[j_id]
                     print(f"[RESEAU] Joueur {j_id} a quitté la partie.")
 
-            # Ajouter / mettre à jour les autres joueurs 
+            # Ajouter / mettre à jour les autres joueurs
             for j_id, pos in tous.items():
                 if str(j_id) == self.mon_id:
                     continue

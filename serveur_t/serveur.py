@@ -2,13 +2,40 @@ import socket
 import threading
 import json
 
-HOST         = '127.0.0.1'
-PORT         = 5555
-MAX_JOUEURS  = 4
+HOST              = '0.0.0.0'
+PORT              = 5555
+DISCOVERY_PORT    = 5556   # Port UDP utilisé pour la découverte automatique
+MAX_JOUEURS       = 4
 
-joueurs      = {}   # { id: {"x","y","z","h"} }
-connections  = {}   # { id: conn }
+joueurs      = {}
+connections  = {}
 lock         = threading.Lock()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Thread de découverte UDP
+# Le serveur répond à tout broadcast "Z-VILLAGE-DISCOVER" avec son IP et port.
+# ─────────────────────────────────────────────────────────────────────────────
+def thread_discovery():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(('', DISCOVERY_PORT))
+    print(f"[DISCOVERY] En écoute UDP sur le port {DISCOVERY_PORT}")
+
+    while True:
+        try:
+            data, addr = sock.recvfrom(1024)
+            if data.strip() == b"Z-VILLAGE-DISCOVER":
+                reponse = json.dumps({
+                    "host": socket.gethostbyname(socket.gethostname()),
+                    "port": PORT,
+                    "joueurs": len(joueurs),
+                    "max": MAX_JOUEURS,
+                }).encode('utf-8')
+                sock.sendto(reponse, addr)
+                print(f"[DISCOVERY] Répondu à {addr[0]}")
+        except Exception as e:
+            print(f"[DISCOVERY] Erreur : {e}")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -20,7 +47,7 @@ def broadcast(snapshot):
         try:
             conn.sendall(data)
         except OSError:
-            pass   # gerer_client
+            pass
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -33,7 +60,6 @@ def gerer_client(conn, addr, joueur_id):
         joueurs[joueur_id]     = {"x": 0.0, "y": 0.0, "z": 0.0, "h": 0.0}
         connections[joueur_id] = conn
 
-    # Envoyer l'ID au client (terminer par \n pour éviter toute ambiguïté)
     try:
         conn.sendall((str(joueur_id) + "\n").encode('utf-8'))
     except OSError as e:
@@ -48,9 +74,8 @@ def gerer_client(conn, addr, joueur_id):
     try:
         while True:
             data = conn.recv(4096).decode('utf-8')
-            if not data:          
+            if not data:
                 break
-
             buffer += data
             while "\n" in buffer:
                 ligne, buffer = buffer.split("\n", 1)
@@ -61,14 +86,10 @@ def gerer_client(conn, addr, joueur_id):
                     position = json.loads(ligne)
                     with lock:
                         joueurs[joueur_id] = position
-                        snapshot = dict(joueurs)   
-
-                    # Diffuser à tous les joueurs
+                        snapshot = dict(joueurs)
                         broadcast(snapshot)
-
                 except json.JSONDecodeError:
-                    pass   # message corrompu → on l'ignore
-
+                    pass
     except (ConnectionResetError, BrokenPipeError, OSError):
         pass
     finally:
@@ -77,19 +98,29 @@ def gerer_client(conn, addr, joueur_id):
             joueurs.pop(joueur_id, None)
             connections.pop(joueur_id, None)
             snapshot = dict(joueurs)
-
-        # Pour fair disparaitre le joueur chez les autres
         broadcast(snapshot)
         conn.close()
 
 
-
 def demarrer_serveur():
+    # Lancer le thread de découverte UDP en arrière-plan
+    t_disc = threading.Thread(target=thread_discovery, daemon=True)
+    t_disc.start()
+
     serveur = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     serveur.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     serveur.bind((HOST, PORT))
     serveur.listen()
-    print(f"[SERVEUR] En écoute sur {HOST}:{PORT} — {MAX_JOUEURS} joueurs max")
+
+    try:
+        ip_locale = socket.gethostbyname(socket.gethostname())
+    except Exception:
+        ip_locale = "inconnue"
+
+    print(f"[SERVEUR] En écoute sur toutes les interfaces — port {PORT}")
+    print(f"[SERVEUR] IP locale : {ip_locale}:{PORT}")
+    print(f"[SERVEUR] Découverte automatique active sur UDP:{DISCOVERY_PORT}")
+    print(f"[SERVEUR] Capacité : {MAX_JOUEURS} joueurs max")
 
     compteur_id = 1
     while True:

@@ -1,19 +1,22 @@
 import socket
+import json
 
 from direct.gui.DirectGui import DirectFrame, DirectButton, OnscreenText
 from direct.gui.OnscreenImage import OnscreenImage
 from panda3d.core import TextNode, TransparencyAttrib
 
-SERVEUR_HOST      = '127.0.0.1'
 SERVEUR_PORT      = 5555
+DISCOVERY_PORT    = 5556
+TIMEOUT_DISCOVERY = 2.0   # secondes d'attente pour la réponse UDP
 TIMEOUT_CONNEXION = 3
 
 
 class MenuPrincipal:
     def __init__(self, app, callback_lancer_jeu):
-        self.app      = app
-        self.callback = callback_lancer_jeu
-        self.socket   = None
+        self.app           = app
+        self.callback      = callback_lancer_jeu
+        self.socket        = None
+        self.serveur_host  = None
 
         self.background = OnscreenImage(
             image='../Image/fond2.png',
@@ -41,10 +44,10 @@ class MenuPrincipal:
         )
 
         self.label_statut = OnscreenText(
-            text=f"Serveur : {SERVEUR_HOST}:{SERVEUR_PORT}",
+            text="Appuyez sur « Rejoindre » pour chercher le serveur",
             parent=self.frame,
             pos=(0, -0.30),
-            scale=0.048,
+            scale=0.042,
             fg=(0.7, 0.7, 0.7, 1),
             align=TextNode.ACenter,
             mayChange=True,
@@ -92,29 +95,64 @@ class MenuPrincipal:
             align=TextNode.ARight,
         )
 
+    # ─────────────────────────────────────────────────────────────────────────
+    # Découverte automatique UDP
+    # Envoie un broadcast sur le réseau local et attend la réponse du serveur.
+    # Retourne l'IP (str) si trouvé, None sinon.
+    # ─────────────────────────────────────────────────────────────────────────
+    def _decouvrir_serveur(self):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.settimeout(TIMEOUT_DISCOVERY)
+        try:
+            sock.sendto(b"Z-VILLAGE-DISCOVER",
+                        ('<broadcast>', DISCOVERY_PORT))
+            data, addr = sock.recvfrom(1024)
+            info = json.loads(data.decode('utf-8'))
+            print(f"[DISCOVERY] Serveur trouvé : {info}")
+            return info["host"]
+        except socket.timeout:
+            return None
+        except Exception as e:
+            print(f"[DISCOVERY] Erreur : {e}")
+            return None
+        finally:
+            sock.close()
+
+    # ─────────────────────────────────────────────────────────────────────────
+
     def clic_jouer(self):
-        self._set_statut("Connexion en cours...", couleur=(1, 0.8, 0.2, 1))
+        self._set_statut("Recherche d'un serveur sur le réseau...",
+                         couleur=(1, 0.8, 0.2, 1))
         self.bouton_jouer["state"] = 1
+        # Laisser Panda3D afficher le message avant de bloquer sur l'UDP
         self.app.taskMgr.doMethodLater(
             0.05, self._tenter_connexion, "tentative_connexion"
         )
 
     def _tenter_connexion(self, task):
-        """
-        Sépare clairement :
-        - les erreurs RÉSEAU  (ConnectionRefusedError, timeout, OSError, serveur plein)
-        - les erreurs JEU     (assets manquants, etc.) → propagées via callback
-        """
         sock      = None
         joueur_id = None
 
-        # Connexion TCP 
+        # ── Étape 1 : découverte UDP ──────────────────────────────────────────
+        host = self._decouvrir_serveur()
+        if host is None:
+            self._erreur_reseau(
+                f"Aucun serveur trouvé sur le réseau local.\n"
+                "Vérifiez que serveur.py est lancé."
+            )
+            return task.done
+
+        self.serveur_host = host
+        self._set_statut(f"Serveur trouvé : {host} — connexion...",
+                         couleur=(1, 0.8, 0.2, 1))
+
+        # ── Étape 2 : connexion TCP ───────────────────────────────────────────
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(TIMEOUT_CONNEXION)
-            sock.connect((SERVEUR_HOST, SERVEUR_PORT))
+            sock.connect((host, SERVEUR_PORT))
 
-            # Lit l'ID 
             raw = b""
             while b"\n" not in raw:
                 chunk = sock.recv(64)
@@ -124,7 +162,6 @@ class MenuPrincipal:
 
             joueur_id = raw.split(b"\n")[0].decode('utf-8').strip()
 
-            # Serveur plein ?
             if joueur_id == "FULL":
                 self._erreur_reseau(
                     "Serveur complet (4 joueurs max).\nReessayez plus tard."
@@ -142,12 +179,13 @@ class MenuPrincipal:
 
         except ConnectionRefusedError:
             self._erreur_reseau(
-                "Serveur introuvable.\nLancez serveur.py d'abord."
+                f"Serveur trouvé ({host}) mais connexion refusée.\n"
+                "Vérifiez le pare-feu sur le port 5555."
             )
             return task.done
         except socket.timeout:
             self._erreur_reseau(
-                f"Délai dépassé ({TIMEOUT_CONNEXION}s).\nServeur inaccessible."
+                f"Délai dépassé ({TIMEOUT_CONNEXION}s) — {host} inaccessible."
             )
             return task.done
         except OSError as e:
@@ -159,11 +197,10 @@ class MenuPrincipal:
                 sock.close()
             return task.done
 
-        # Lancement du monde 
+        # ── Étape 3 : lancement du monde ─────────────────────────────────────
         try:
             self.cacher()
             self.callback(sock, joueur_id)
-
         except Exception as e:
             print(f"[MONDE] Erreur au chargement : {e}")
             self._erreur_jeu(str(e))
