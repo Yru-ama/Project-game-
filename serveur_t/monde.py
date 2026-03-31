@@ -68,9 +68,13 @@ class MondeJeu:
         dossier_parent = os.path.dirname(dossier_actuel)
 
         chemin_carte      = Filename.fromOsSpecific(
+<<<<<<< Updated upstream
             os.path.join(dossier_parent, "lobby_jeu.glb"))
+=======
+            os.path.join(dossier_parent, "niveau.glb"))
+>>>>>>> Stashed changes
         self.chemin_perso = Filename.fromOsSpecific(
-            os.path.join(dossier_parent, "Perso.glb"))
+            os.path.join(dossier_parent, "perso.glb"))
 
         # ── Map ───────────────────────────────────────────────────────────────
         self.map, map_fallback = _charger_modele_avec_fallback(
@@ -88,7 +92,7 @@ class MondeJeu:
             self.app.loader, self.chemin_perso, "models/smiley"
         )
         self.joueur.reparentTo(self.app.render)
-        self.joueur.setPos(0, 0, 0)
+        self.joueur.setPos(-13.17, -16.07,10.0 )
         self.joueur.setCollideMask(BitMask32.bit(2))
         if perso_fallback:
             self.chemin_perso_fallback = "models/smiley"
@@ -197,8 +201,45 @@ class MondeJeu:
         dy = -dist * math.cos(yaw_r) * math.cos(pitch_r)
         dz =  dist * math.sin(-pitch_r) + 1.8
         pj = self.joueur.getPos()
+<<<<<<< Updated upstream
         self.app.camera.setPos(pj.x + dx, pj.y + dy, pj.z + dz)
         self.app.camera.lookAt(pj.x, pj.y, pj.z + 1.0)
+=======
+
+        # Point de visée : légèrement au-dessus du centre du joueur
+        pivot = Point3(pj.x, pj.y, pj.z + self.CAMERA_PIVOT_Z)
+
+        # ── 2. Calcul de la position idéale (sphère TPS) ─────────────────────
+        ox = -dist * math.sin(yaw_r) * math.cos(pitch_r)
+        oy = -dist * math.cos(yaw_r) * math.cos(pitch_r)
+        oz =  dist * math.sin(pitch_r) + self.CAMERA_PIVOT_Z
+        cam_ideale = Point3(pj.x + ox, pj.y + oy, pj.z + oz)
+
+        # ── 3. Collision caméra : réduction si mur entre joueur et caméra ─────
+        # Ignorée si dt==0 (appel depuis __init__, scène pas encore prête)
+        dist_safe = self._test_collision_camera(pivot, cam_ideale) if dt > 0 else dist
+        if dist_safe < dist:
+            ratio = dist_safe / max(dist, 0.001)
+            cam_ideale = Point3(
+                pj.x + ox * ratio,
+                pj.y + oy * ratio,
+                pj.z + oz * ratio,
+            )
+
+        # ── 4. Lissage de la position (évite les saccades) ───────────────────
+        if self.camera_pos_lissee is None:
+            # Initialisation au premier appel
+            self.camera_pos_lissee = [cam_ideale.x, cam_ideale.y, cam_ideale.z]
+        else:
+            fac = min(1.0, dt * 15.0)   # vitesse de rattrapage
+            self.camera_pos_lissee[0] += (cam_ideale.x - self.camera_pos_lissee[0]) * fac
+            self.camera_pos_lissee[1] += (cam_ideale.y - self.camera_pos_lissee[1]) * fac
+            self.camera_pos_lissee[2] += (cam_ideale.z - self.camera_pos_lissee[2]) * fac
+
+        # ── 5. Appliquer la position et orienter vers le pivot ────────────────
+        self.app.camera.setPos(*self.camera_pos_lissee)
+        self.app.camera.lookAt(pivot)
+>>>>>>> Stashed changes
 
     # =========================================================================
     # HUD
