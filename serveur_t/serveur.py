@@ -57,7 +57,7 @@ def gerer_client(conn, addr, joueur_id):
     print(f"[+] Joueur {joueur_id} connecté depuis {addr}")
 
     with lock:
-        joueurs[joueur_id]     = {"x": 0.0, "y": 0.0, "z": 0.0, "h": 0.0}
+        joueurs[joueur_id]     = {"x": 0.0, "y": 0.0, "z": 0.0, "h": 0.0, "anim": "neutre"}
         connections[joueur_id] = conn
 
     try:
