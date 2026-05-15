@@ -27,14 +27,12 @@ HUD_GRIS  = (0.65, 0.65, 0.65, 1.0)
 def _charger_modele_avec_fallback(loader, chemin_principal, fallback="models/smiley"):
     """
     Tente de charger chemin_principal.
-    Si le chargement échoue (texture manquante, fichier absent…)
-    ou si le modèle est vide, charge le modèle de remplacement.
+    Si le chargement échoue, charge le modèle de remplacement.
     Retourne (modele, est_fallback:bool).
     """
     try:
         model = loader.loadModel(chemin_principal)
         if model and not model.isEmpty():
-            # Certains formats (ou pilotes) peuvent charger un NodePath vide.
             print(f"[OK] Modele charge : {chemin_principal}")
             return model, False
         print(f"[WARN] Modele vide chargé : {chemin_principal}")
@@ -66,25 +64,23 @@ class MondeJeu:
         self._souris_capturee  = False
         self._souris_last_x = 0.0
         self._souris_last_y = 0.0
-        self._capturer_souris()
+        
+        # Paramètres Caméra TPS
         self.camera_dist = 6.0
         self.camera_dist_cible = 6.0
         self.CAMERA_PIVOT_Z = 1.8
         self.CAMERA_DIST_MIN = 2.0
         self.CAMERA_DIST_MAX = 10.0
         self.camera_pos_lissee = None
-        self.zombies = []
-        self.zombies_pv = {}
+
+        self._capturer_souris()
+
         # ── Chemins ───────────────────────────────────────────────────────────
         dossier_actuel = os.path.dirname(os.path.abspath(__file__))
         dossier_parent = os.path.dirname(dossier_actuel)
 
-        chemin_carte      = Filename.fromOsSpecific(
-            os.path.join(dossier_parent, "niveau.glb"))
-        self.chemin_perso = Filename.fromOsSpecific(
-            os.path.join(dossier_parent, "animations.glb"))
-        self.chemin_zombie= Filename.fromOsSpecific(
-            os.path.join(dossier_parent, "zombie2.glb"))
+        chemin_carte      = Filename.fromOsSpecific(os.path.join(dossier_parent, "niveau.glb"))
+        self.chemin_perso = Filename.fromOsSpecific(os.path.join(dossier_parent, "animations.glb"))
 
         # ── Map ───────────────────────────────────────────────────────────────
         self.map, map_fallback = _charger_modele_avec_fallback(
@@ -97,8 +93,7 @@ class MondeJeu:
             self.map.setScale(2)
             print("[INFO] Map de remplacement chargee (environment).")
 
-        # ── Joueur ────────────────────────────────────────────────────────────
-
+        # ── Joueur (Actor) ────────────────────────────────────────────────────
         try:
             self.joueur = Actor(self.chemin_perso)
             perso_fallback = False
@@ -118,19 +113,6 @@ class MondeJeu:
 
         if not perso_fallback:
             self.joueur.loop("neutre")
-
-        # self.joueur, perso_fallback = _charger_modele_avec_fallback(
-        #     self.app.loader, self.chemin_perso, "models/smiley"
-        # )
-        # self.joueur.reparentTo(self.app.render)
-        # self.joueur.setPos(-13.17, -16.07,10.0 )
-        # self.joueur.setScale(0.5)
-        # self.joueur.setCollideMask(BitMask32.bit(2))
-        # if perso_fallback:
-        #     self.chemin_perso_fallback = "models/smiley"
-        #     print("[INFO] Personnage de remplacement (smiley). Ajoutez texture-b.png dans /Textures/")
-        # else:
-        #     self.chemin_perso_fallback = None
 
         # ── Collisions ────────────────────────────────────────────────────────
         self._init_collisions()
@@ -170,78 +152,33 @@ class MondeJeu:
         self.app.accept("e",      self._anim_poing)
         self.app.accept("mouse1", self._attaquer)
         self.app.accept("escape", self._toggle_souris)
+        
+        # Touches Zoom Caméra
+        self.app.accept("wheel_up",   self._zoom_avant)
+        self.app.accept("wheel_down", self._zoom_arriere)
 
         # ── Tasks ─────────────────────────────────────────────────────────────
         self.app.taskMgr.add(self.mouvement_joueur, "mouvement_joueur")
         self.app.taskMgr.add(self.update_reseau,    "update_reseau")
         self.app.taskMgr.add(self._update_hud_task, "update_hud")
 
-        print(f"[JEU] Joueur #{self.mon_id} prêt  |  ZQSD = déplacer  |  Échap = libérer souris")
+        print(f"[JEU] Joueur #{self.mon_id} prêt  |  ZQSD = déplacer  |  Molette = zoom  |  Échap = libérer souris")
 
-     # =========================================================================
+    # =========================================================================
     # ANIMATIONS
     # =========================================================================
 
     def _anim_saut(self):
-        self.joueur.play("saut")
+        if hasattr(self.joueur, "play"):
+            self.joueur.play("saut")
 
     def _anim_poing(self):
-        self.joueur.play("poing")
+        if hasattr(self.joueur, "play"):
+            self.joueur.play("poing")
     
     def _anim_tir(self):
-        self.joueur.play("tir")
-    
-    def _spwawner_zombie(self, x, y, z):
-        print(f"[DEBUG] Chargement zombie : {self.chemin_zombie}")
-        zombie = Actor(self.chemin_zombie)
-        print(f"[DEBUG] Zombie chargé, isEmpty: {zombie.isEmpty()}")
-        zombie.reparentTo(self.app.render)
-        zombie.setPos(x, y, z)
-        zombie.setScale(2.0)
-        try:
-            zombie.loop("neutre")
-        except:
-            pass
-        
-        cm= CardMaker("barre")
-        cm.setFrame(-1, 1, -0.1, 0.1)
-        barre_fond = zombie.attachNewNode(cm.generate())
-        barre_fond.setPos(0, 0, 3.5)
-        barre_fond.setColor(0.2, 0.2, 0.2, 1)
-        barre_fond.setBillboardAxis()
-
-        cm.setFrame(-1, 1, -0.08, 0.08)
-        barre_vie = zombie.attachNewNode(cm.generate())
-        barre_vie.setPos(0, 0, 3.5)
-        barre_vie.setColor(0.15, 0.90, 0.25, 1)
-        barre_vie.setBillboardAxis()
-
-        zombie.setPythonTag("barre_vie", barre_vie)
-        return zombie
-    
-    def _attaquer(self):
-        self.joueur.play("poing")
-        pj = self.joueur.getPos()
-        for zombie in list(self.zombies):
-            dist=(zombie.getPos() - pj).length()
-            if dist <2.0:
-                self.zombies_pv[id(zombie)] -= 25
-                print(f"[COMBAT] Zombie touché ! PV : {self.zombies_pv[id(zombie)]}")
-                ratio = self.zombies_pv[id(zombie)] / 100.0
-                barre = zombie.getPythonTag("barre_vie")
-                if barre:
-                    barre.setScale(ratio * 0.5, 1.0, 0.12)
-                if ratio > 0.5:
-                    barre.setColor(0.15, 0.90, 0.25, 1)  # vert
-                elif ratio > 0.25:
-                    barre.setColor(1.0, 0.80, 0.10, 1)   # jaune
-                else:
-                    barre.setColor(0.90, 0.10, 0.10, 1)
-                if self.zombies_pv[id(zombie)] <= 0:
-                    print(f"[COMBAT] Zombie éliminé !")
-                    zombie.removeNode()
-                    self.zombies.remove(zombie)
-                    del self.zombies_pv[id(zombie)]
+        if hasattr(self.joueur, "play"):
+            self.joueur.play("tir")
 
     # =========================================================================
     # SOURIS
@@ -253,10 +190,8 @@ class MondeJeu:
         props.setMouseMode(WindowProperties.M_relative)
         self.app.win.requestProperties(props)
         self._souris_capturee = True
-
-        self.app.accept("mouse3",    self._anim_tir)
+        self.app.accept("mouse3", self._anim_tir)
         
-
     def _liberer_souris(self):
         props = WindowProperties()
         props.setCursorHidden(False)
@@ -298,7 +233,6 @@ class MondeJeu:
 
         # — Caméra TPS : segment de collision —
         self.cTrav_cam = CollisionTraverser()
-
         cam_seg_node = CollisionNode("cam_seg")
         cam_seg_node.addSolid(CollisionSegment(Point3(0, 0, 0), Point3(0, 1, 0)))
         cam_seg_node.setFromCollideMask(BitMask32.bit(1))
@@ -308,12 +242,9 @@ class MondeJeu:
         self.cTrav_cam.addCollider(self.cam_seg_np, self.cam_seg_handler)
 
     def _test_collision_camera(self, pivot, cam_cible):
-
-    
         node = self.cam_seg_np.node()
         node.clearSolids()
         node.addSolid(CollisionSegment(pivot, cam_cible))
-
         self.cTrav_cam.traverse(self.app.render)
 
         dist_max = (cam_cible - pivot).length()
@@ -326,50 +257,51 @@ class MondeJeu:
             dist_hit = (hit_pt - pivot).length()
             return max(self.CAMERA_DIST_MIN, dist_hit - 0.3)
         return dist_max
+
     # =========================================================================
     # CAMÉRA
     # =========================================================================
 
+    def _zoom_avant(self):
+        self.camera_dist_cible = max(self.CAMERA_DIST_MIN, self.camera_dist_cible - 1.0)
+
+    def _zoom_arriere(self):
+        self.camera_dist_cible = min(self.CAMERA_DIST_MAX, self.camera_dist_cible + 1.0)
+
     def _update_camera(self, dt=0):
-        dist    = 8.0
+        # Lissage du zoom
+        self.camera_dist += (self.camera_dist_cible - self.camera_dist) * min(1.0, dt * 10.0)
+
+        dist    = self.camera_dist
         yaw_r   = math.radians(self.yaw)
         pitch_r = math.radians(self.pitch)
-        dx = -dist * math.sin(yaw_r) * math.cos(pitch_r)
-        dy = -dist * math.cos(yaw_r) * math.cos(pitch_r)
-        dz =  dist * math.sin(pitch_r) + 1.8
+        
         pj = self.joueur.getPos()
-
-        # Point de visée : légèrement au-dessus du centre du joueur
         pivot = Point3(pj.x, pj.y, pj.z + self.CAMERA_PIVOT_Z)
 
-        # ── 2. Calcul de la position idéale (sphère TPS) ─────────────────────
         ox = -dist * math.sin(yaw_r) * math.cos(pitch_r)
         oy = -dist * math.cos(yaw_r) * math.cos(pitch_r)
-        oz =  dist * math.sin(pitch_r) + self.CAMERA_PIVOT_Z
+        oz =  dist * math.sin(-pitch_r) + self.CAMERA_PIVOT_Z  # Inversion pitch restaurée de monde1.py
         cam_ideale = Point3(pj.x + ox, pj.y + oy, pj.z + oz)
 
-        # ── 3. Collision caméra : réduction si mur entre joueur et caméra ─────
-        # Ignorée si dt==0 (appel depuis __init__, scène pas encore prête)
-        ##dist_safe = self._test_collision_camera(pivot, cam_ideale) if dt > 0 else dist
-        ##if dist_safe < dist:
-        #    ratio = dist_safe / max(dist, 0.001)
-         #   cam_ideale = Point3(
-          #      pj.x + ox * ratio,
-           #     pj.y + oy * ratio,
-            #    pj.z + oz * ratio,
-            #)
-        dist_safe=dist    
-        # ── 4. Lissage de la position (évite les saccades) ───────────────────
+        # Collision caméra activée
+        dist_safe = self._test_collision_camera(pivot, cam_ideale) if dt > 0 else dist
+        if dist_safe < dist:
+            ratio = dist_safe / max(dist, 0.001)
+            cam_ideale = Point3(
+                pj.x + ox * ratio,
+                pj.y + oy * ratio,
+                pj.z + oz * ratio,
+            )
+
         if self.camera_pos_lissee is None:
-            # Initialisation au premier appel
             self.camera_pos_lissee = [cam_ideale.x, cam_ideale.y, cam_ideale.z]
         else:
-            fac = min(1.0, dt * 15.0)   # vitesse de rattrapage
+            fac = min(1.0, dt * 15.0)
             self.camera_pos_lissee[0] += (cam_ideale.x - self.camera_pos_lissee[0]) * fac
             self.camera_pos_lissee[1] += (cam_ideale.y - self.camera_pos_lissee[1]) * fac
             self.camera_pos_lissee[2] += (cam_ideale.z - self.camera_pos_lissee[2]) * fac
 
-        # ── 5. Appliquer la position et orienter vers le pivot ────────────────
         self.app.camera.setPos(*self.camera_pos_lissee)
         self.app.camera.lookAt(pivot)
 
@@ -415,7 +347,7 @@ class MondeJeu:
                      align=TextNode.ACenter, parent=a2d)
 
         self.hud_aide = OnscreenText(
-            text="ZQSD : déplacer   |   Souris : orienter   |   Échap : libérer curseur",
+            text="ZQSD : déplacer   |   Souris : orienter   |   Molette : zoom  |   Échap : libérer curseur",
             pos=(-1.68, 0.91), scale=0.036,
             fg=(1,1,1,0.80), shadow=(0,0,0,0.6),
             align=TextNode.ALeft, parent=a2d)
@@ -430,12 +362,11 @@ class MondeJeu:
         self.app.taskMgr.doMethodLater(
             4.0, lambda t: (self.hud_notif.hide(), t.done)[1], "cacher_notif")
 
-        # Avertissement assets manquants 
         warnings = []
         if perso_fallback:
-            warnings.append("character-b.glb : texture-b.png manquante dans /Textures/")
+            warnings.append("animations.glb introuvable - fallback utilisé")
         if map_fallback:
-            warnings.append("lobby_jeu.glb introuvable - map de remplacement utilisée")
+            warnings.append("niveau.glb introuvable - map de remplacement utilisée")
 
         if warnings:
             self.hud_warn = OnscreenText(
@@ -474,11 +405,11 @@ class MondeJeu:
             dx = mx - self._souris_last_x
             dy = my - self._souris_last_y
             self.yaw   -= dx * self.mouse_sensibilite
-            self.pitch  = max(-55.0, min(15.0,
-                          self.pitch + dy * self.mouse_sensibilite))
+            self.pitch  = max(-70.0, min(30.0, self.pitch + dy * self.mouse_sensibilite))
+            
             self.app.win.movePointer(0,
-            self.app.win.getXSize() // 2,
-            self.app.win.getYSize() // 2)
+                self.app.win.getXSize() // 2,
+                self.app.win.getYSize() // 2)
             self._souris_last_x = 0.0
             self._souris_last_y = 0.0
 
@@ -497,19 +428,22 @@ class MondeJeu:
             self.joueur.setY(self.joueur.getY() + dy_t * self.vitesse * dt)
             self.joueur.setH(-math.degrees(math.atan2(dx_t, dy_t)))
 
-        if any(self.direction.values()):
-            if self.joueur.getCurrentAnim() != "zombie_walk-a":
-                self.joueur.loop("zombie_walk-a")
-        else:
-            if self.joueur.getCurrentAnim() != "neutre":
-                self.joueur.loop("neutre")
-
+        # Gestion intelligente de l'animation pour ne pas couper les actions
+        if hasattr(self.joueur, "getCurrentAnim"):
+            anim_actuelle = self.joueur.getCurrentAnim()
+            # On ne change la boucle de mouvement que si on n'est pas en train de faire une action spéciale
+            if anim_actuelle not in ["saut", "poing", "tir"]:
+                if any(self.direction.values()):
+                    if anim_actuelle != "zombie_walk-a":
+                        self.joueur.loop("zombie_walk-a")
+                else:
+                    if anim_actuelle != "neutre":
+                        self.joueur.loop("neutre")
             
         self.cTrav.traverse(self.app.render)
         if self.sol_handler.getNumEntries() > 0:
             self.sol_handler.sortEntries()
-            sol_z = self.sol_handler.getEntry(0).getSurfacePoint(
-                self.app.render).z
+            sol_z = self.sol_handler.getEntry(0).getSurfacePoint(self.app.render).z
             self.joueur.setZ(sol_z)
 
         self._update_camera(dt)
@@ -523,25 +457,26 @@ class MondeJeu:
         if not self._connecte:
             return task.done
 
-        # ── Envoi de la position locale ───────────────────────────────────────
+        # ── Envoi de la position et de l'animation locale ─────────────────────
         try:
+            anim_courante = self.joueur.getCurrentAnim() if hasattr(self.joueur, "getCurrentAnim") else "neutre"
             ma_pos = {
                 "x": round(self.joueur.getX(), 2),
                 "y": round(self.joueur.getY(), 2),
                 "z": round(self.joueur.getZ(), 2),
                 "h": round(self.joueur.getH(), 2),
+                "anim": anim_courante
             }
             self.client_socket.send((json.dumps(ma_pos) + "\n").encode('utf-8'))
         except (BlockingIOError, OSError):
             pass
 
-        # ── Réception des mises à jour (broadcast du serveur) ─────────────────
+        # ── Réception des mises à jour ────────────────────────────────────────
         try:
             readable, _, _ = select.select([self.client_socket], [], [], 0)
             if readable:
                 chunk = self.client_socket.recv(4096).decode('utf-8')
                 if not chunk:
-                    # Le serveur a coupé la connexion
                     self._on_deconnexion()
                     return task.done
                 self._recv_buffer += chunk
@@ -555,23 +490,16 @@ class MondeJeu:
         return task.cont
 
     def _on_deconnexion(self):
-        """Appelé quand le serveur ferme la connexion."""
         self._connecte = False
         print("[RESEAU] Déconnecté du serveur.")
-        # Supprimer tous les modèles des autres joueurs
         for j_id, model in list(self.autres_joueurs_models.items()):
             model.removeNode()
         self.autres_joueurs_models.clear()
-        # Afficher un message HUD
         try:
             OnscreenText(
-                text="Déconnecté du serveur",
-                pos=(0, 0),
-                scale=0.08,
-                fg=(1, 0.2, 0.2, 1),
-                shadow=(0, 0, 0, 0.9),
-                align=TextNode.ACenter,
-                parent=self.app.aspect2d,
+                text="Déconnecté du serveur", pos=(0, 0), scale=0.08,
+                fg=(1, 0.2, 0.2, 1), shadow=(0, 0, 0, 0.9),
+                align=TextNode.ACenter, parent=self.app.aspect2d,
             )
         except Exception:
             pass
@@ -580,7 +508,7 @@ class MondeJeu:
         try:
             tous = json.loads(data_str)
 
-            # Supprimer les modèles des joueurs qui ont quitté 
+            # Nettoyer les joueurs déconnectés
             ids_recus = {str(k) for k in tous.keys() if str(k) != self.mon_id}
             for j_id in list(self.autres_joueurs_models.keys()):
                 if j_id not in ids_recus:
@@ -588,23 +516,41 @@ class MondeJeu:
                     del self.autres_joueurs_models[j_id]
                     print(f"[RESEAU] Joueur {j_id} a quitté la partie.")
 
-            # Ajouter / mettre à jour les autres joueurs 
-            for j_id, pos in tous.items():
+            # Créer / Mettre à jour les autres joueurs
+            for j_id, data in tous.items():
                 if str(j_id) == self.mon_id:
                     continue
+                
+                # Si le joueur n'existe pas encore, on le crée en tant qu'Actor
                 if j_id not in self.autres_joueurs_models:
                     chemin = (self.chemin_perso_fallback
                               if self.chemin_perso_fallback
                               else self.chemin_perso)
-                    model = self.app.loader.loadModel(chemin)
-                    if model:
-                        model.reparentTo(self.app.render)
-                        self.autres_joueurs_models[j_id] = model
-                        print(f"[RESEAU] Joueur {j_id} est apparu.")
+                    try:
+                        model = Actor(chemin)
+                        model.loop("neutre")
+                    except:
+                        model = self.app.loader.loadModel("models/smiley")
+                        
+                    model.reparentTo(self.app.render)
+                    model.setScale(0.5)
+                    self.autres_joueurs_models[j_id] = model
+                    print(f"[RESEAU] Joueur {j_id} est apparu.")
+                
+                # Mise à jour position / rotation / animation
                 if j_id in self.autres_joueurs_models:
-                    self.autres_joueurs_models[j_id].setPos(
-                        pos["x"], pos["y"], pos["z"])
-                    self.autres_joueurs_models[j_id].setH(pos["h"])
+                    autre = self.autres_joueurs_models[j_id]
+                    autre.setPos(data["x"], data["y"], data["z"])
+                    autre.setH(data["h"])
+                    
+                    # Synchronisation des animations si le modèle est un Actor
+                    anim_recue = data.get("anim", "neutre")
+                    if hasattr(autre, "getCurrentAnim") and autre.getCurrentAnim() != anim_recue:
+                        # Les actions uniques sont jouées une fois, les mouvements sont mis en boucle
+                        if anim_recue in ["saut", "poing", "tir"]:
+                            autre.play(anim_recue)
+                        else:
+                            autre.loop(anim_recue)
 
         except json.JSONDecodeError:
             pass
