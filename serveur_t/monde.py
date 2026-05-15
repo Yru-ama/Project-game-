@@ -9,10 +9,12 @@ from panda3d.core import (
     CollisionTraverser, CollisionNode, CollisionHandlerQueue,
     CollisionRay, CollisionSphere, CollisionHandlerPusher,
     BitMask32, TextNode, WindowProperties, Point3, CollisionSegment,
+    CardMaker
 )
 from direct.gui.DirectGui import DirectFrame, OnscreenText
 from direct.showbase.ShowBaseGlobal import globalClock
 from direct.actor.Actor import Actor
+from panda3d.core import BillboardEffect
 
 
 HUD_VERT  = (0.15, 0.90, 0.25, 1.0)
@@ -71,7 +73,8 @@ class MondeJeu:
         self.CAMERA_DIST_MIN = 2.0
         self.CAMERA_DIST_MAX = 10.0
         self.camera_pos_lissee = None
-
+        self.zombies = []
+        self.zombies_pv = {}
         # ── Chemins ───────────────────────────────────────────────────────────
         dossier_actuel = os.path.dirname(os.path.abspath(__file__))
         dossier_parent = os.path.dirname(dossier_actuel)
@@ -80,6 +83,8 @@ class MondeJeu:
             os.path.join(dossier_parent, "niveau.glb"))
         self.chemin_perso = Filename.fromOsSpecific(
             os.path.join(dossier_parent, "animations.glb"))
+        self.chemin_zombie= Filename.fromOsSpecific(
+            os.path.join(dossier_parent, "zombie2.glb"))
 
         # ── Map ───────────────────────────────────────────────────────────────
         self.map, map_fallback = _charger_modele_avec_fallback(
@@ -107,6 +112,7 @@ class MondeJeu:
 
         self.joueur.reparentTo(self.app.render)
         self.joueur.setPos(-13.17, -16.07, 10.0)
+    
         self.joueur.setScale(0.5)
         self.joueur.setCollideMask(BitMask32.bit(2))
 
@@ -132,6 +138,10 @@ class MondeJeu:
         # ── Caméra TPS ────────────────────────────────────────────────────────
         self.app.camera.reparentTo(self.app.render)
         self._update_camera()
+        z= self._spwawner_zombie(-13.17,-16.07, 12.0)
+        
+        self.zombies.append(z)
+        self.zombies_pv[id(z)] = 100  # PV initiaux pour chaque zombie
 
         # ── Lumières ──────────────────────────────────────────────────────────
         alight = AmbientLight("ambiant")
@@ -158,7 +168,7 @@ class MondeJeu:
         self.app.accept("d-up",   self.set_dir, ["droite",  False])
         self.app.accept("space",  self._anim_saut)
         self.app.accept("e",      self._anim_poing)
-        self.app.accept("mouse1", self._anim_tir)
+        self.app.accept("mouse1", self._attaquer)
         self.app.accept("escape", self._toggle_souris)
 
         # ── Tasks ─────────────────────────────────────────────────────────────
@@ -180,6 +190,58 @@ class MondeJeu:
     
     def _anim_tir(self):
         self.joueur.play("tir")
+    
+    def _spwawner_zombie(self, x, y, z):
+        print(f"[DEBUG] Chargement zombie : {self.chemin_zombie}")
+        zombie = Actor(self.chemin_zombie)
+        print(f"[DEBUG] Zombie chargé, isEmpty: {zombie.isEmpty()}")
+        zombie.reparentTo(self.app.render)
+        zombie.setPos(x, y, z)
+        zombie.setScale(2.0)
+        try:
+            zombie.loop("neutre")
+        except:
+            pass
+        
+        cm= CardMaker("barre")
+        cm.setFrame(-1, 1, -0.1, 0.1)
+        barre_fond = zombie.attachNewNode(cm.generate())
+        barre_fond.setPos(0, 0, 3.5)
+        barre_fond.setColor(0.2, 0.2, 0.2, 1)
+        barre_fond.setBillboardAxis()
+
+        cm.setFrame(-1, 1, -0.08, 0.08)
+        barre_vie = zombie.attachNewNode(cm.generate())
+        barre_vie.setPos(0, 0, 3.5)
+        barre_vie.setColor(0.15, 0.90, 0.25, 1)
+        barre_vie.setBillboardAxis()
+
+        zombie.setPythonTag("barre_vie", barre_vie)
+        return zombie
+    
+    def _attaquer(self):
+        self.joueur.play("poing")
+        pj = self.joueur.getPos()
+        for zombie in list(self.zombies):
+            dist=(zombie.getPos() - pj).length()
+            if dist <2.0:
+                self.zombies_pv[id(zombie)] -= 25
+                print(f"[COMBAT] Zombie touché ! PV : {self.zombies_pv[id(zombie)]}")
+                ratio = self.zombies_pv[id(zombie)] / 100.0
+                barre = zombie.getPythonTag("barre_vie")
+                if barre:
+                    barre.setScale(ratio * 0.5, 1.0, 0.12)
+                if ratio > 0.5:
+                    barre.setColor(0.15, 0.90, 0.25, 1)  # vert
+                elif ratio > 0.25:
+                    barre.setColor(1.0, 0.80, 0.10, 1)   # jaune
+                else:
+                    barre.setColor(0.90, 0.10, 0.10, 1)
+                if self.zombies_pv[id(zombie)] <= 0:
+                    print(f"[COMBAT] Zombie éliminé !")
+                    zombie.removeNode()
+                    self.zombies.remove(zombie)
+                    del self.zombies_pv[id(zombie)]
 
     # =========================================================================
     # SOURIS
