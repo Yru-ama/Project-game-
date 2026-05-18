@@ -9,10 +9,12 @@ from panda3d.core import (
     CollisionTraverser, CollisionNode, CollisionHandlerQueue,
     CollisionRay, CollisionSphere, CollisionHandlerPusher,
     BitMask32, TextNode, WindowProperties, Point3, CollisionSegment,
+    CardMaker
 )
 from direct.gui.DirectGui import DirectFrame, OnscreenText
 from direct.showbase.ShowBaseGlobal import globalClock
 from direct.actor.Actor import Actor
+from panda3d.core import BillboardEffect
 
 
 HUD_VERT  = (0.15, 0.90, 0.25, 1.0)
@@ -143,6 +145,10 @@ class MondeJeu:
         # ── Caméra TPS ────────────────────────────────────────────────────────
         self.app.camera.reparentTo(self.app.render)
         self._update_camera()
+        z= self._spwawner_zombie(-13.17,-16.07, 12.0)
+        
+        self.zombies.append(z)
+        self.zombies_pv[id(z)] = 100  # PV initiaux pour chaque zombie
 
         # ── Lumières ──────────────────────────────────────────────────────────
         alight = AmbientLight("ambiant")
@@ -169,7 +175,7 @@ class MondeJeu:
         self.app.accept("d-up",   self.set_dir, ["droite",  False])
         self.app.accept("space",  self._anim_saut)
         self.app.accept("e",      self._anim_poing)
-        self.app.accept("mouse1", self._anim_tir)
+        self.app.accept("mouse1", self._attaquer)
         self.app.accept("escape", self._toggle_souris)
 
         # ── Touches : zoom caméra (molette) ───────────────────────────────────
