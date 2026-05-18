@@ -20,6 +20,32 @@ HUD_JAUNE = (1.00, 0.80, 0.10, 1.0)
 HUD_ROUGE = (0.90, 0.10, 0.10, 1.0)
 HUD_BLANC = (1.00, 1.00, 1.00, 1.0)
 HUD_GRIS  = (0.65, 0.65, 0.65, 1.0)
+HUD_CYAN  = (0.10, 0.85, 0.95, 1.0)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Définition des maps disponibles
+# Ajoutez autant d'entrées que souhaité.
+# "chemin_rel" est relatif au dossier PARENT du dossier contenant monde.py.
+# "spawn" : position (x, y, z) d'apparition sur cette map.
+# "scale"  : échelle appliquée au modèle GLB (0 = pas de setScale).
+# "touche_num" : touche du pavé numérique (NumLock activé requis).
+# ─────────────────────────────────────────────────────────────────────────────
+MAPS = [
+    {
+        "nom":        "Niveau",
+        "chemin_rel": "niveau.glb",
+        "spawn":      (-13.17, -16.07, 10.0),
+        "scale":      0,           
+        "touche_num": "1",
+    },
+    {
+        "nom":        "Lobby",
+        "chemin_rel": "Lobby_jeu.glb",
+        "spawn":      (0.0, 0.0, 0.0),
+        "scale":      6,
+        "touche_num": "2",
+    },
+]
 
 
 def _charger_modele_avec_fallback(loader, chemin_principal, fallback="models/smiley"):
@@ -48,8 +74,14 @@ class MondeJeu:
         self.client_socket         = client_socket
         self.mon_id                = str(joueur_id)
         self.autres_joueurs_models = {}
+        self.autres_joueurs_maps   = {}   
         self._recv_buffer          = ""
-        self._connecte             = True   
+        self._connecte             = True
+
+        # ── Multi-maps ────────────────────────────────────────────────────────
+        self.map_actuelle_idx     = 0     
+        self.map_node             = None  
+        self._transition_en_cours = False
 
         self.sante   = 100
         self.vitesse = 5.0
@@ -75,21 +107,14 @@ class MondeJeu:
 
         # ── Chemins ───────────────────────────────────────────────────────────
         dossier_actuel = os.path.dirname(os.path.abspath(__file__))
-        dossier_parent = os.path.dirname(dossier_actuel)
+        self._dossier_parent = os.path.dirname(dossier_actuel)
 
-        chemin_carte      = Filename.fromOsSpecific(os.path.join(dossier_parent, "niveau.glb"))
-        self.chemin_perso = Filename.fromOsSpecific(os.path.join(dossier_parent, "animations.glb"))
-
-        # ── Map ───────────────────────────────────────────────────────────────
-        self.map, map_fallback = _charger_modele_avec_fallback(
-            self.app.loader, chemin_carte, "models/environment"
+        self.chemin_perso = Filename.fromOsSpecific(
+            os.path.join(self._dossier_parent, "animations.glb")
         )
-        self.map.reparentTo(self.app.render)
-        self.map.setPos(0, 0, 0)
-        self.map.setCollideMask(BitMask32.bit(1))
-        if map_fallback:
-            self.map.setScale(2)
-            print("[INFO] Map de remplacement chargee (environment).")
+
+        # ── Map initiale (chargée via _charger_map) ───────────────────────────
+        map_fallback = self._charger_map(0, repositionner=False)
 
         # ── Joueur (Actor) ────────────────────────────────────────────────────
         try:
@@ -104,7 +129,8 @@ class MondeJeu:
             self.chemin_perso_fallback = "models/smiley"
 
         self.joueur.reparentTo(self.app.render)
-        self.joueur.setPos(-13.17, -16.07, 10.0)
+        sx, sy, sz = MAPS[0]["spawn"]
+        self.joueur.setPos(sx, sy, sz)
         self.joueur.setScale(0.5)
         self.joueur.setCollideMask(BitMask32.bit(2))
 
@@ -145,10 +171,14 @@ class MondeJeu:
         self.app.accept("e",      self._anim_poing)
         self.app.accept("mouse1", self._anim_tir)
         self.app.accept("escape", self._toggle_souris)
-        
-        # Touches Zoom Caméra
+
+        # ── Touches : zoom caméra (molette) ───────────────────────────────────
         self.app.accept("wheel_up",   self._zoom_avant)
         self.app.accept("wheel_down", self._zoom_arriere)
+
+        # ── Touches : changement de map (pavé numérique) ─────────────────────
+        for idx, info_map in enumerate(MAPS):
+            self.app.accept(info_map["touche_num"], self._demander_changement_map, [idx])
 
         # ── Tasks ─────────────────────────────────────────────────────────────
         self.app.taskMgr.add(self.mouvement_joueur, "mouvement_joueur")
@@ -156,6 +186,8 @@ class MondeJeu:
         self.app.taskMgr.add(self._update_hud_task, "update_hud")
 
         print(f"[JEU] Joueur #{self.mon_id} prêt  |  ZQSD = déplacer  |  Molette = zoom  |  Échap = libérer souris")
+        raccourcis = "  |  ".join(f"{m['touche_num']} = {m['nom']}" for m in MAPS)
+        print(f"[JEU] Maps : {raccourcis}")
 
     # =========================================================================
     # ANIMATIONS
@@ -172,6 +204,96 @@ class MondeJeu:
     def _anim_tir(self):
         if hasattr(self.joueur, "play"):
             self.joueur.play("tir")
+
+    # =========================================================================
+    # MAPS
+    # =========================================================================
+
+    def _chemin_map(self, idx):
+        """Retourne un Filename Panda3D pour la map d'indice idx."""
+        return Filename.fromOsSpecific(
+            os.path.join(self._dossier_parent, MAPS[idx]["chemin_rel"])
+        )
+
+    def _charger_map(self, idx, repositionner=True):
+        """
+        Charge la map d'indice idx, décharge l'ancienne si présente.
+        Repositionne le joueur au spawn si repositionner=True.
+        Retourne True si un fallback a été utilisé, False sinon.
+        """
+        if self.map_node is not None:
+            self.map_node.removeNode()
+            self.map_node = None
+
+        info = MAPS[idx]
+        chemin = self._chemin_map(idx)
+
+        self.map_node, map_fallback = _charger_modele_avec_fallback(
+            self.app.loader, chemin, "models/environment"
+        )
+        self.map_node.setPos(0, 0, 0)
+        self.map_node.reparentTo(self.app.render)
+        self.map_node.setCollideMask(BitMask32.bit(1))
+
+        if map_fallback:
+            self.map_node.setScale(2)
+        elif info["scale"]:
+            self.map_node.setScale(info["scale"])
+
+        self.map_actuelle_idx = idx
+
+        if repositionner:
+            sx, sy, sz = info["spawn"]
+            self.joueur.setPos(sx, sy, sz)
+            self.camera_pos_lissee = None  
+
+        print(f"[MAP] «{info['nom']}» chargée (index {idx})"
+              + (" [FALLBACK]" if map_fallback else ""))
+        return map_fallback
+
+    def _demander_changement_map(self, idx):
+        """Appelée par les touches du pavé numérique."""
+        if idx == self.map_actuelle_idx or self._transition_en_cours:
+            return
+        if idx < 0 or idx >= len(MAPS):
+            return
+        self._transition_en_cours = True
+        self._afficher_notif(f"Chargement de {MAPS[idx]['nom']}...", couleur=HUD_CYAN)
+        self.app.taskMgr.doMethodLater(
+            0.05, lambda t: self._executer_changement_map(t, idx), "changer_map"
+        )
+
+    def _executer_changement_map(self, task, idx):
+        """Task différée : effectue le vrai changement de map."""
+        map_fallback = self._charger_map(idx, repositionner=True)
+        nom_map = MAPS[idx]["nom"]
+        self._actualiser_visibilite_autres_joueurs()
+        if hasattr(self, "hud_map_nom"):
+            self.hud_map_nom.setText(f"Map : {nom_map}")
+        self._afficher_notif(
+            f"«{nom_map}» chargée !",
+            couleur=HUD_VERT if not map_fallback else HUD_JAUNE
+        )
+        self._transition_en_cours = False
+        return task.done
+
+    def _actualiser_visibilite_autres_joueurs(self):
+        """Affiche les joueurs sur la même map, masque les autres."""
+        for j_id, model in self.autres_joueurs_models.items():
+            if self.autres_joueurs_maps.get(j_id, 0) == self.map_actuelle_idx:
+                model.show()
+            else:
+                model.hide()
+
+    def _afficher_notif(self, texte, couleur=HUD_BLANC):
+        """Affiche un message temporaire au centre de l'écran (3 s)."""
+        self.hud_notif.setText(texte)
+        self.hud_notif.setFg(couleur)
+        self.hud_notif.show()
+        self.app.taskMgr.remove("masquer_notif_map")
+        self.app.taskMgr.doMethodLater(
+            3.0, lambda t: (self.hud_notif.hide(), t.done)[1], "masquer_notif_map"
+        )
 
     # =========================================================================
     # SOURIS
@@ -339,19 +461,34 @@ class MondeJeu:
                      fg=(1,1,1,0.65), shadow=(0,0,0,0.5),
                      align=TextNode.ACenter, parent=a2d)
 
+        # ── Nom de la map courante + raccourcis (haut gauche) ────────────────
+        self.hud_map_nom = OnscreenText(
+            text=f"Map : {MAPS[0]['nom']}",
+            pos=(-1.68, 0.91), scale=0.040,
+            fg=HUD_CYAN, shadow=(0,0,0,0.8),
+            align=TextNode.ALeft, parent=a2d)
+
+        raccourcis = "  ".join(f"{m['touche_num']}:{m['nom']}" for m in MAPS)
+        OnscreenText(
+            text=raccourcis,
+            pos=(-1.68, 0.86), scale=0.030,
+            fg=(0.55, 0.55, 0.55, 0.80), shadow=(0,0,0,0.5),
+            align=TextNode.ALeft, parent=a2d)
+
         self.hud_aide = OnscreenText(
-            text="ZQSD : déplacer   |   Souris : orienter   |   Molette : zoom  |   Échap : libérer curseur",
-            pos=(-1.68, 0.91), scale=0.036,
+            text="ZQSD : déplacer  |  Souris : orienter  |  Molette : zoom  |  Échap : libérer curseur  |  Pavé num. : map",
+            pos=(-1.68, -0.975), scale=0.028,
             fg=(1,1,1,0.80), shadow=(0,0,0,0.6),
             align=TextNode.ALeft, parent=a2d)
         self.app.taskMgr.doMethodLater(
-            5.0, lambda t: (self.hud_aide.hide(), t.done)[1], "cacher_aide")
+            7.0, lambda t: (self.hud_aide.hide(), t.done)[1], "cacher_aide")
 
         self.hud_notif = OnscreenText(
             text=f"Connecté en tant que Joueur #{self.mon_id}",
             pos=(0, 0.65), scale=0.055,
             fg=HUD_VERT, shadow=(0,0,0,0.9),
-            align=TextNode.ACenter, parent=a2d)
+            align=TextNode.ACenter, parent=a2d,
+            mayChange=True)
         self.app.taskMgr.doMethodLater(
             4.0, lambda t: (self.hud_notif.hide(), t.done)[1], "cacher_notif")
 
@@ -378,8 +515,11 @@ class MondeJeu:
         self.hud_vie_texte.setText(f"PV  {self.sante} / 100")
         x, y, z = self.joueur.getX(), self.joueur.getY(), self.joueur.getZ()
         self.hud_pos.setText(f"X: {x:.1f}  Y: {y:.1f}  Z: {z:.1f}")
-        total = 1 + len(self.autres_joueurs_models)
-        self.hud_joueurs.setText(f"Joueurs en ligne : {total}")
+        total_meme_map = sum(
+            1 for j_id in self.autres_joueurs_models
+            if self.autres_joueurs_maps.get(j_id, 0) == self.map_actuelle_idx
+        )
+        self.hud_joueurs.setText(f"Joueurs sur cette map : {1 + total_meme_map}")
         return task.cont
 
     # =========================================================================
@@ -454,11 +594,12 @@ class MondeJeu:
         try:
             anim_courante = self.joueur.getCurrentAnim() if hasattr(self.joueur, "getCurrentAnim") else "neutre"
             ma_pos = {
-                "x": round(self.joueur.getX(), 2),
-                "y": round(self.joueur.getY(), 2),
-                "z": round(self.joueur.getZ(), 2),
-                "h": round(self.joueur.getH(), 2),
-                "anim": anim_courante
+                "x":    round(self.joueur.getX(), 2),
+                "y":    round(self.joueur.getY(), 2),
+                "z":    round(self.joueur.getZ(), 2),
+                "h":    round(self.joueur.getH(), 2),
+                "anim": anim_courante,
+                "map":  self.map_actuelle_idx,   # ← index de la map courante
             }
             self.client_socket.send((json.dumps(ma_pos) + "\n").encode('utf-8'))
         except (BlockingIOError, OSError):
@@ -488,6 +629,7 @@ class MondeJeu:
         for j_id, model in list(self.autres_joueurs_models.items()):
             model.removeNode()
         self.autres_joueurs_models.clear()
+        self.autres_joueurs_maps.clear()
         try:
             OnscreenText(
                 text="Déconnecté du serveur", pos=(0, 0), scale=0.08,
@@ -501,20 +643,24 @@ class MondeJeu:
         try:
             tous = json.loads(data_str)
 
-            # Nettoyer les joueurs déconnectés
+            # ── Nettoyer les joueurs déconnectés ──────────────────────────
             ids_recus = {str(k) for k in tous.keys() if str(k) != self.mon_id}
             for j_id in list(self.autres_joueurs_models.keys()):
                 if j_id not in ids_recus:
                     self.autres_joueurs_models[j_id].removeNode()
                     del self.autres_joueurs_models[j_id]
+                    self.autres_joueurs_maps.pop(j_id, None)
                     print(f"[RESEAU] Joueur {j_id} a quitté la partie.")
 
-            # Créer / Mettre à jour les autres joueurs
+            # ── Créer / Mettre à jour les autres joueurs ──────────────────
             for j_id, data in tous.items():
                 if str(j_id) == self.mon_id:
                     continue
-                
-                # Si le joueur n'existe pas encore, on le crée en tant qu'Actor
+
+                map_autre = int(data.get("map", 0))
+                meme_map  = (map_autre == self.map_actuelle_idx)
+
+                # Créer le modèle si absent
                 if j_id not in self.autres_joueurs_models:
                     chemin = (self.chemin_perso_fallback
                               if self.chemin_perso_fallback
@@ -522,28 +668,33 @@ class MondeJeu:
                     try:
                         model = Actor(chemin)
                         model.loop("neutre")
-                    except:
+                    except Exception:
                         model = self.app.loader.loadModel("models/smiley")
-                        
+
                     model.reparentTo(self.app.render)
                     model.setScale(0.5)
+                    model.hide()   # masqué par défaut, révélé ci-dessous si même map
                     self.autres_joueurs_models[j_id] = model
                     print(f"[RESEAU] Joueur {j_id} est apparu.")
-                
-                # Mise à jour position / rotation / animation
+
                 if j_id in self.autres_joueurs_models:
                     autre = self.autres_joueurs_models[j_id]
-                    autre.setPos(data["x"], data["y"], data["z"])
-                    autre.setH(data["h"])
-                    
-                    # Synchronisation des animations si le modèle est un Actor
-                    anim_recue = data.get("anim", "neutre")
-                    if hasattr(autre, "getCurrentAnim") and autre.getCurrentAnim() != anim_recue:
-                        # Les actions uniques sont jouées une fois, les mouvements sont mis en boucle
-                        if anim_recue in ["saut", "poing", "tir"]:
-                            autre.play(anim_recue)
-                        else:
-                            autre.loop(anim_recue)
+                    self.autres_joueurs_maps[j_id] = map_autre
+
+                    if meme_map:
+                        # Même map → afficher et synchroniser
+                        autre.show()
+                        autre.setPos(data["x"], data["y"], data["z"])
+                        autre.setH(data["h"])
+                        anim_recue = data.get("anim", "neutre")
+                        if hasattr(autre, "getCurrentAnim") and autre.getCurrentAnim() != anim_recue:
+                            if anim_recue in ["saut", "poing", "tir"]:
+                                autre.play(anim_recue)
+                            else:
+                                autre.loop(anim_recue)
+                    else:
+                        # Map différente → masquer sans détruire le modèle
+                        autre.hide()
 
         except json.JSONDecodeError:
             pass
