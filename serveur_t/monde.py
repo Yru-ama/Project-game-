@@ -195,33 +195,25 @@ class MondeJeu:
         dossier_actuel = os.path.dirname(os.path.abspath(__file__))
         self._dossier_parent = os.path.dirname(dossier_actuel)
 
-<<<<<<< HEAD
-        self.chemin_perso = Filename.fromOsSpecific(
-            os.path.join(self._dossier_parent, "animations.glb")
-        )
-
-        # ── Map initiale (chargée via _charger_map) ───────────────────────────
-        map_fallback = self._charger_map(0, repositionner=False)
-=======
-        chemin_carte      = Filename.fromOsSpecific(os.path.join(dossier_parent, "low_poly_forest_1.glb"))
-        self.chemin_perso = Filename.fromOsSpecific(os.path.join(dossier_parent, "animations.glb"))
-        self.chemin_zombie = Filename.fromOsSpecific(os.path.join(dossier_parent, "zombie1.glb"))
+        chemin_carte      = Filename.fromOsSpecific(os.path.join(dossier_actuel, "../low_poly_forest_1.glb"))
+        self.chemin_perso = Filename.fromOsSpecific(os.path.join(dossier_actuel, "../animations.glb"))
+        self.chemin_zombie = Filename.fromOsSpecific(os.path.join(dossier_actuel, "../zombie1.glb"))
 
         # ── Map ───────────────────────────────────────────────────────────────
-        self.map, map_fallback = _charger_modele_avec_fallback(
-            self.app.loader, chemin_carte, "models/environment"
-        )
-        self.map.clearTexture()
-        self.map.reparentTo(self.app.render)
-        self.map.setScale(3.0)
-        self.map.setPos(0, 0, 0)
-        self.map.setCollideMask(BitMask32.bit(1))
+        map_fallback = self._charger_map(0, repositionner=False)
+        self.map_node.clearTexture()
         if map_fallback:
-            self.map.setScale(2)
+            self.map_node.setScale(3.0)
+        self.map_node.clearTexture()
+        self.map_node.reparentTo(self.app.render)
+        self.map_node.setScale(3.0)
+        self.map_node.setPos(0, 0, 0)
+        self.map_node.setCollideMask(BitMask32.bit(1))
+        if map_fallback:
+            self.map_node.setScale(2)
             print("[INFO] Map de remplacement chargee (environment).")
->>>>>>> 576fe6fe753439cf4abe3f3519429052bf1e6784
 
-        # ── Joueur (Actor) ────────────────────────────────────────────────────
+        # ── Joueur ────────────────────────────────────────────────────
         try:
             self.joueur = Actor(self.chemin_perso)
             perso_fallback = False
@@ -659,18 +651,15 @@ class MondeJeu:
         self.hud_vie_texte.setText(f"PV  {self.sante} / 100")
         x, y, z = self.joueur.getX(), self.joueur.getY(), self.joueur.getZ()
         self.hud_pos.setText(f"X: {x:.1f}  Y: {y:.1f}  Z: {z:.1f}")
-<<<<<<< HEAD
         total_meme_map = sum(
             1 for j_id in self.autres_joueurs_models
             if self.autres_joueurs_maps.get(j_id, 0) == self.map_actuelle_idx
         )
         self.hud_joueurs.setText(f"Joueurs sur cette map : {1 + total_meme_map}")
         return task.cont
-=======
         total = 1 + len(self.autres_joueurs_models)
-        self.hud_joueurs.setText(f"Joueurs en ligne : {total}")
+        self.hud_joueurs.setText(f"Joueurs sur cette map : {1 + total_meme_map}")
         return task.again
->>>>>>> 576fe6fe753439cf4abe3f3519429052bf1e6784
 
     # =========================================================================
     # DÉPLACEMENT
@@ -736,10 +725,10 @@ class MondeJeu:
         self._zombie_sol_counter += 1
         if self._zombie_sol_counter >= 10:
             self._zombie_sol_counter = 0
-            self.zombie_cTrav.traverse(self.map)
+            self.zombie_cTrav.traverse(self.map_node)
             if self.zombie_sol_handler.getNumEntries() > 0:
                 self.zombie_sol_handler.sortEntries()
-                sol_z = self.zombie_sol_handler.getEntry(0).getSurfacePoint(self.map).z
+                sol_z = self.zombie_sol_handler.getEntry(0).getSurfacePoint(self.map_node).z
                 for zombie in self.zombies:
                     zombie.model.setZ(sol_z)
         return task.cont
