@@ -3,15 +3,15 @@ import json
 import socket
 import select
 import math
-
+import random
 from panda3d.core import (
     Filename, AmbientLight, DirectionalLight,
     CollisionTraverser, CollisionNode, CollisionHandlerQueue,
     CollisionRay, CollisionSphere, CollisionHandlerPusher,
     BitMask32, TextNode, WindowProperties, Point3, CollisionSegment,
-    CardMaker
+    CardMaker,NodePath,Fog, AntialiasAttrib
 )
-from direct.gui.DirectGui import DirectFrame, OnscreenText
+from direct.gui.DirectGui import DirectFrame, OnscreenText,DirectWaitBar
 from direct.showbase.ShowBaseGlobal import globalClock
 from direct.actor.Actor import Actor
 from panda3d.core import BillboardEffect
@@ -69,7 +69,84 @@ def _charger_modele_avec_fallback(loader, chemin_principal, fallback="models/smi
     model = loader.loadModel(fallback)
     return model, True
 
+class Zombie:
+    def __init__(self,app,chemin,chemin_animation,x,y,z,cTrav,sol_handler):
+        self.pv = 100
+        try:
+            self.model = Actor(chemin,{"neutre": chemin_animation,
+                                       "zombie_walk-a": chemin_animation,
+                                       "poing": chemin_animation})
+            self.model.loop("neutre")
+            print(f"[OK] Acteur zombie chargé : {chemin}")
+        except Exception as e:
+            print(f"[WARN] Impossible de charger l'acteur zombie : {e}")
+            self.model = app.loader.loadModel("models/smiley")
+        self.model.reparentTo(app.render)
+        self.model.setPos(x, y, z)
+        self.model.setScale(0.5)
+        # Fond gris
+        cm_fond = CardMaker("barre_fond")
+        cm_fond.setFrame(-0.5, 0.5, -0.05, 0.05)
+        self.barre_fond = app.render.attachNewNode(cm_fond.generate())
+        self.barre_fond.setColor(0.2, 0.2, 0.2, 1)
+        self.barre_fond.setBillboardPointEye()
 
+        # Barre verte
+        cm = CardMaker("barre_vie")
+        cm.setFrame(-0.5, 0.5, -0.05, 0.05)
+        self.barre_vie_node = app.render.attachNewNode(cm.generate())
+        self.barre_vie_node.setColor(0.2, 0.8, 0.2, 1)
+        self.barre_vie_node.setBillboardPointEye()
+
+        self._update_barre_vie()
+        # ── Collision sol ─────────────────────────────────────────────
+        ray_node = CollisionNode("zombie_sol_ray")
+        ray_node.addSolid(CollisionRay(0, 0, 2, 0, 0, -1))
+        ray_node.setFromCollideMask(BitMask32.bit(1))
+        ray_node.setIntoCollideMask(BitMask32.allOff())
+        self.sol_ray_np = self.model.attachNewNode(ray_node)
+        cTrav.addCollider(self.sol_ray_np, sol_handler)
+
+    
+    
+    def suivre_joueur(self, joueur_pos,vitesse, dt):
+        pos_zombie = self.model.getPos()
+        direction = joueur_pos - pos_zombie
+        direction.z =0
+        distance = direction.length()
+
+        if distance > 1.5:  # Seuil pour éviter les oscillations
+            direction.normalize()
+            self.model.setPos(pos_zombie + direction * vitesse * dt)
+
+            angle = math.degrees(math.atan2(-direction.x, direction.y))
+            self.model.setH(angle)
+            if self.model.getCurrentAnim() != "zombie_walk-a":
+                self.model.loop("zombie_walk-a")
+        else:
+           self.model.stop()  # Arrêter l'animation de marche quand proche du joueur
+           if self.model.getCurrentAnim() != "neutre":
+                self.model.loop("neutre")
+        self._update_barre_vie()
+    def _update_barre_vie(self):
+        pos = self.model.getPos()
+       
+        self.barre_fond.setPos(pos.x, pos.y- 0.01, pos.z + 2)
+        self.barre_vie_node.setPos(pos.x, pos.y, pos.z + 2)
+        ratio = self.pv / 100.0
+        self.barre_vie_node.setScale(ratio, 1, 1)
+
+    def prendre_degats(self, degats):
+        self.pv -= degats
+        self._update_barre_vie()
+        print(f"[ZOMBIE] Zombie a pris {degats} dégâts, PV restants : {self.pv}")
+        return self.pv <= 0  # Retourne True si le zombie est mort
+    def mourir(self):
+        print("[ZOMBIE] Zombie est mort.")
+        self.model.cleanup()
+        self.model.removeNode()
+        self.barre_fond.removeNode()
+        self.barre_vie_node.removeNode()
 class MondeJeu:
     def __init__(self, app, client_socket, joueur_id):
         self.app                   = app
@@ -104,19 +181,45 @@ class MondeJeu:
         self.CAMERA_DIST_MIN = 2.0
         self.CAMERA_DIST_MAX = 10.0
         self.camera_pos_lissee = None
-
+        self.zombies = []
+        self.app.setFrameRateMeter(True)
+        self.app.setBackgroundColor(0.53, 0.81, 0.98, 1.0)
+        fog = Fog("brouillard")
+        fog.setColor(0.7, 0.8, 0.9)
+        fog.setExpDensity(0.008)
+        self.app.render.setFog(fog)
+    
         self._capturer_souris()
 
         # ── Chemins ───────────────────────────────────────────────────────────
         dossier_actuel = os.path.dirname(os.path.abspath(__file__))
         self._dossier_parent = os.path.dirname(dossier_actuel)
 
+<<<<<<< HEAD
         self.chemin_perso = Filename.fromOsSpecific(
             os.path.join(self._dossier_parent, "animations.glb")
         )
 
         # ── Map initiale (chargée via _charger_map) ───────────────────────────
         map_fallback = self._charger_map(0, repositionner=False)
+=======
+        chemin_carte      = Filename.fromOsSpecific(os.path.join(dossier_parent, "low_poly_forest_1.glb"))
+        self.chemin_perso = Filename.fromOsSpecific(os.path.join(dossier_parent, "animations.glb"))
+        self.chemin_zombie = Filename.fromOsSpecific(os.path.join(dossier_parent, "zombie1.glb"))
+
+        # ── Map ───────────────────────────────────────────────────────────────
+        self.map, map_fallback = _charger_modele_avec_fallback(
+            self.app.loader, chemin_carte, "models/environment"
+        )
+        self.map.clearTexture()
+        self.map.reparentTo(self.app.render)
+        self.map.setScale(3.0)
+        self.map.setPos(0, 0, 0)
+        self.map.setCollideMask(BitMask32.bit(1))
+        if map_fallback:
+            self.map.setScale(2)
+            print("[INFO] Map de remplacement chargee (environment).")
+>>>>>>> 576fe6fe753439cf4abe3f3519429052bf1e6784
 
         # ── Joueur (Actor) ────────────────────────────────────────────────────
         try:
@@ -138,27 +241,31 @@ class MondeJeu:
 
         if not perso_fallback:
             self.joueur.loop("neutre")
-
+        
+        
         # ── Collisions ────────────────────────────────────────────────────────
         self._init_collisions()
+        self.zombie_cTrav = CollisionTraverser()
+        self.zombie_sol_handler = CollisionHandlerQueue()
+        self._zombie_sol_counter = 0
 
+        self.niveau = 1
+        self._spawn_vague(nombre=self.niveau*3)
         # ── Caméra TPS ────────────────────────────────────────────────────────
         self.app.camera.reparentTo(self.app.render)
         self._update_camera()
-        z= self._spwawner_zombie(-13.17,-16.07, 12.0)
-        
+        z= self._spawner_zombie(-13.17,-16.07, 12.0)
         self.zombies.append(z)
-        self.zombies_pv[id(z)] = 100  # PV initiaux pour chaque zombie
 
         # ── Lumières ──────────────────────────────────────────────────────────
         alight = AmbientLight("ambiant")
-        alight.setColor((0.55, 0.55, 0.55, 1))
+        alight.setColor((0.4, 0.4, 0.55, 1))
         self.app.render.setLight(self.app.render.attachNewNode(alight))
-
+        self.app.render.setAntialias(AntialiasAttrib.MAuto)
         dlight = DirectionalLight("directionnel")
-        dlight.setColor((0.90, 0.85, 0.75, 1))
+        dlight.setColor((1.0, 0.95, 0.8, 1))
         dlnp = self.app.render.attachNewNode(dlight)
-        dlnp.setHpr(45, -55, 0)
+        dlnp.setHpr(45, -60, 0)
         self.app.render.setLight(dlnp)
 
         # ── HUD ───────────────────────────────────────────────────────────────
@@ -188,8 +295,8 @@ class MondeJeu:
 
         # ── Tasks ─────────────────────────────────────────────────────────────
         self.app.taskMgr.add(self.mouvement_joueur, "mouvement_joueur")
-        self.app.taskMgr.add(self.update_reseau,    "update_reseau")
-        self.app.taskMgr.add(self._update_hud_task, "update_hud")
+        self.app.taskMgr.doMethodLater(0.033, self.update_reseau, "update_reseau")
+        self.app.taskMgr.doMethodLater(0.1, self._update_hud_task, "update_hud")
 
         print(f"[JEU] Joueur #{self.mon_id} prêt  |  ZQSD = déplacer  |  Molette = zoom  |  Échap = libérer souris")
         raccourcis = "  |  ".join(f"{m['touche_num']} = {m['nom']}" for m in MAPS)
@@ -210,7 +317,36 @@ class MondeJeu:
     def _anim_tir(self):
         if hasattr(self.joueur, "play"):
             self.joueur.play("tir")
+    def _spawn_vague(self, nombre=5,rayon=20):
+         for _ in range(nombre):
+             x=random.uniform(-rayon, rayon)
+             y=random.uniform(-rayon, rayon)
+             self.zombies.append(self._spawner_zombie(x, y, 20.0))
+   
+    def _spawner_zombie(self, x, y, z):
+        return Zombie(self.app, self.chemin_zombie,self.chemin_perso, x, y, z,self.zombie_cTrav,self.zombie_sol_handler) 
+    
 
+    def _attaquer(self):
+        if hasattr(self.joueur,"play"):
+            self.joueur.play("poing")
+        pj = self.joueur.getPos()
+        for zombie in self.zombies:
+            pos_zombie=zombie.model.getPos()
+            distance = (pj - pos_zombie).length()
+            if distance < 3.0:  # Portée d'attaque
+                dx= pos_zombie.x - pj.x
+                dy= pos_zombie.y - pj.y
+                angle_vers_zombie = math.degrees(math.atan2(dy, dx))
+                angle_diff = abs((self.yaw-angle_vers_zombie + 180) % 360 - 180)    
+                if angle_diff < 90:  # Champ de vision de 120° (60° de chaque côté)
+                    degats = 25
+                    if zombie.prendre_degats(degats):
+                        zombie.mourir()
+                        self.zombies.remove(zombie)
+                        break  # Attaque un seul zombie à la fois
+            else:
+                print(f"[ATTAQUE] Zombie à {distance:.2f} unités - hors de portée.")
     # =========================================================================
     # MAPS
     # =========================================================================
@@ -406,7 +542,8 @@ class MondeJeu:
         cam_ideale = Point3(pj.x + ox, pj.y + oy, pj.z + oz)
 
         # Collision caméra activée
-        dist_safe = self._test_collision_camera(pivot, cam_ideale) if dt > 0 else dist
+        ##dist_safe = self._test_collision_camera(pivot, cam_ideale) if dt > 0.016 else dist
+        dist_safe=dist
         if dist_safe < dist:
             ratio = dist_safe / max(dist, 0.001)
             cam_ideale = Point3(
@@ -422,7 +559,8 @@ class MondeJeu:
             self.camera_pos_lissee[0] += (cam_ideale.x - self.camera_pos_lissee[0]) * fac
             self.camera_pos_lissee[1] += (cam_ideale.y - self.camera_pos_lissee[1]) * fac
             self.camera_pos_lissee[2] += (cam_ideale.z - self.camera_pos_lissee[2]) * fac
-
+        if self.camera_pos_lissee[2] < self.joueur.getZ() + 0.5:
+            self.camera_pos_lissee[2] = self.joueur.getZ() + 0.5
         self.app.camera.setPos(*self.camera_pos_lissee)
         self.app.camera.lookAt(pivot)
 
@@ -521,12 +659,18 @@ class MondeJeu:
         self.hud_vie_texte.setText(f"PV  {self.sante} / 100")
         x, y, z = self.joueur.getX(), self.joueur.getY(), self.joueur.getZ()
         self.hud_pos.setText(f"X: {x:.1f}  Y: {y:.1f}  Z: {z:.1f}")
+<<<<<<< HEAD
         total_meme_map = sum(
             1 for j_id in self.autres_joueurs_models
             if self.autres_joueurs_maps.get(j_id, 0) == self.map_actuelle_idx
         )
         self.hud_joueurs.setText(f"Joueurs sur cette map : {1 + total_meme_map}")
         return task.cont
+=======
+        total = 1 + len(self.autres_joueurs_models)
+        self.hud_joueurs.setText(f"Joueurs en ligne : {total}")
+        return task.again
+>>>>>>> 576fe6fe753439cf4abe3f3519429052bf1e6784
 
     # =========================================================================
     # DÉPLACEMENT
@@ -543,8 +687,8 @@ class MondeJeu:
             my = self.app.mouseWatcherNode.getMouseY()
             dx = mx - self._souris_last_x
             dy = my - self._souris_last_y
-            self.yaw   -= dx * self.mouse_sensibilite
-            self.pitch  = max(-70.0, min(30.0, self.pitch + dy * self.mouse_sensibilite))
+            self.yaw   += dx * self.mouse_sensibilite
+            self.pitch  = max(-70.0, min(30.0, self.pitch - dy * self.mouse_sensibilite))
             
             self.app.win.movePointer(0,
                 self.app.win.getXSize() // 2,
@@ -573,8 +717,8 @@ class MondeJeu:
             # On ne change la boucle de mouvement que si on n'est pas en train de faire une action spéciale
             if anim_actuelle not in ["saut", "poing", "tir"]:
                 if any(self.direction.values()):
-                    if anim_actuelle != "zombie_walk-a":
-                        self.joueur.loop("zombie_walk-a")
+                    if anim_actuelle != "courir":
+                        self.joueur.loop("courir")
                 else:
                     if anim_actuelle != "neutre":
                         self.joueur.loop("neutre")
@@ -586,6 +730,18 @@ class MondeJeu:
             self.joueur.setZ(sol_z)
 
         self._update_camera(dt)
+        for zombie in self.zombies:
+            zombie.suivre_joueur(self.joueur.getPos(), vitesse=2.0, dt=dt)
+
+        self._zombie_sol_counter += 1
+        if self._zombie_sol_counter >= 10:
+            self._zombie_sol_counter = 0
+            self.zombie_cTrav.traverse(self.map)
+            if self.zombie_sol_handler.getNumEntries() > 0:
+                self.zombie_sol_handler.sortEntries()
+                sol_z = self.zombie_sol_handler.getEntry(0).getSurfacePoint(self.map).z
+                for zombie in self.zombies:
+                    zombie.model.setZ(sol_z)
         return task.cont
 
     # =========================================================================
@@ -627,7 +783,7 @@ class MondeJeu:
         except (BlockingIOError, OSError):
             pass
 
-        return task.cont
+        return task.again
 
     def _on_deconnexion(self):
         self._connecte = False
