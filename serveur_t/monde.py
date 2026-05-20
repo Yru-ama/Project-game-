@@ -34,17 +34,17 @@ HUD_CYAN  = (0.10, 0.85, 0.95, 1.0)
 # ─────────────────────────────────────────────────────────────────────────────
 MAPS = [
     {
-        "nom":        "Niveau",
-        "chemin_rel": "niveau.glb",
-        "spawn":      (-13.17, -16.07, 10.0),
-        "scale":      0,           
+        "nom":        "Lobby",
+        "chemin_rel": "Lobby.glb",
+        "spawn":      (0.0, 0.0, 0.0),
+        "scale":      -1.0,           
         "touche_num": "1",
     },
     {
-        "nom":        "Lobby",
-        "chemin_rel": "Lobby_jeu.glb",
+        "nom":        "niveau1",
+        "chemin_rel": "low_poly_forest_1.glb",
         "spawn":      (0.0, 0.0, 0.0),
-        "scale":      6,
+        "scale":      3.0,
         "touche_num": "2",
     },
 ]
@@ -166,7 +166,7 @@ class MondeJeu:
         self.vitesse = 5.0
         self.direction = {"avant": False, "arriere": False,
                           "gauche": False, "droite": False}
-
+        self.interaction = False
         self.yaw   = 0.0
         self.pitch = -10.0
         self.mouse_sensibilite = 40.0
@@ -241,13 +241,15 @@ class MondeJeu:
         self.zombie_sol_handler = CollisionHandlerQueue()
         self._zombie_sol_counter = 0
 
+        
         self.niveau = 1
-        self._spawn_vague(nombre=self.niveau*3)
+        if self.map_actuelle_idx !=0:
+            self._spawn_vague(nombre=self.niveau*3)
         # ── Caméra TPS ────────────────────────────────────────────────────────
         self.app.camera.reparentTo(self.app.render)
         self._update_camera()
-        z= self._spawner_zombie(-13.17,-16.07, 12.0)
-        self.zombies.append(z)
+        #z= self._spawner_zombie(-13.17,-16.07, 12.0)
+        #self.zombies.append(z)
 
         # ── Lumières ──────────────────────────────────────────────────────────
         alight = AmbientLight("ambiant")
@@ -276,6 +278,8 @@ class MondeJeu:
         self.app.accept("e",      self._anim_poing)
         self.app.accept("mouse1", self._attaquer)
         self.app.accept("escape", self._toggle_souris)
+        self.app.accept("enter",self._set_interaction,[True])
+        self.app.accept("enter-up",self._set_interaction,[False])
 
         # ── Touches : zoom caméra (molette) ───────────────────────────────────
         self.app.accept("wheel_up",   self._zoom_avant)
@@ -298,6 +302,9 @@ class MondeJeu:
     # ANIMATIONS
     # =========================================================================
 
+    def _set_interaction(self, etat):
+        self.interaction = etat
+    
     def _anim_saut(self):
         if hasattr(self.joueur, "play"):
             self.joueur.play("saut")
@@ -401,6 +408,9 @@ class MondeJeu:
         """Task différée : effectue le vrai changement de map."""
         map_fallback = self._charger_map(idx, repositionner=True)
         nom_map = MAPS[idx]["nom"]
+
+        if idx != 0:
+                self._spawn_vague(nombre=self.niveau*3)
         self._actualiser_visibilite_autres_joueurs()
         if hasattr(self, "hud_map_nom"):
             self.hud_map_nom.setText(f"Map : {nom_map}")
@@ -731,6 +741,22 @@ class MondeJeu:
                 sol_z = self.zombie_sol_handler.getEntry(0).getSurfacePoint(self.map_node).z
                 for zombie in self.zombies:
                     zombie.model.setZ(sol_z)
+        
+        ## teleportation niveau 2
+
+        zones = [
+                {"pos": (-2.4, 20.4, 0), "rayon": 3.0, "map_idx": 1, "nom": "niveau1"},
+                ]
+        pos_joueur = self.joueur.getPos()
+        for zone in zones:
+            dx = pos_joueur.x - zone["pos"][0]
+            dy = pos_joueur.y - zone["pos"][1]
+            dist = math.sqrt(dx*dx + dy*dy)
+            if dist < zone["rayon"]:
+                self._afficher_notif(f"Appuyez sur \"Entrer\" pour aller en {zone['nom']}", couleur=HUD_CYAN)
+                if self.interaction:
+                    self._demander_changement_map(zone["map_idx"])
+
         return task.cont
 
     # =========================================================================

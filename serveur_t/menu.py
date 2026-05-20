@@ -19,7 +19,7 @@ class MenuPrincipal:
         self.serveur_host  = None
 
         self.background = OnscreenImage(
-            image='../Image/fond2.png',
+            image='../Image/image.png',
             parent=self.app.render2d,
             pos=(0, 0, 0),
             scale=(1, 1, 1),
@@ -27,26 +27,26 @@ class MenuPrincipal:
         self.background.setTransparency(TransparencyAttrib.MAlpha)
 
         self.frame = DirectFrame(
-            frameColor=(0, 0, 0, 0.70),
+            frameColor=(0, 0, 0, 0.0),
             frameSize=(-0.55, 0.55, -0.45, 0.50),
             pos=(0, 0, 0),
         )
 
         OnscreenText(
-            text="ZOMBIE MULTIPLAYER",
+            text="Z-VILLAGE",
             parent=self.frame,
             pos=(0, 0.33),
             scale=0.10,
-            fg=(1, 0.15, 0.15, 1),
+            fg=(1, 0.85, 0.2, 1),
             shadow=(0, 0, 0, 1),
             shadowOffset=(0.004, 0.004),
             align=TextNode.ACenter,
         )
 
         self.label_statut = OnscreenText(
-            text="Appuyez sur « Rejoindre » pour chercher le serveur",
+            text="Appuyez sur « Jouer » pour chercher le serveur",
             parent=self.frame,
-            pos=(0, -0.30),
+            pos=(0, -0.60),
             scale=0.042,
             fg=(0.7, 0.7, 0.7, 1),
             align=TextNode.ACenter,
@@ -54,16 +54,16 @@ class MenuPrincipal:
         )
 
         self.bouton_jouer = DirectButton(
-            text="Rejoindre le serveur",
+            text="Jouer",
             parent=self.frame,
             scale=0.09,
-            pos=(0, 0, 0.05),
+            pos=(0, 0, 0.00),
             frameSize=(-3.2, 3.2, -0.65, 0.90),
-            frameColor=(0.08, 0.06, 0.06, 0.85),
-            text_fg=(1.0, 0.88, 0.80, 1.0),
+            frameColor=(0.55, 0.40, 0.20, 0.95),
+            text_fg=(0.15, 0.10, 0.05, 1.0),
             text_shadow=(0, 0, 0, 0.9),
             text_shadowOffset=(0.04, 0.04),
-            relief=1,
+            relief=5,
             rolloverSound=None,
             clickSound=None,
             command=self.clic_jouer,
@@ -73,13 +73,13 @@ class MenuPrincipal:
             text="Quitter",
             parent=self.frame,
             scale=0.09,
-            pos=(0, 0, -0.15),
+            pos=(0, 0, -0.30),
             frameSize=(-3.2, 3.2, -0.65, 0.90),
-            frameColor=(0.55, 0.05, 0.05, 0.85),
-            text_fg=(1.0, 0.88, 0.80, 1.0),
+            frameColor=(0.55, 0.40, 0.20, 0.95),
+            text_fg=(0.15, 0.10, 0.05, 1.0),
             text_shadow=(0, 0, 0, 0.9),
             text_shadowOffset=(0.04, 0.04),
-            relief=1,
+            relief=5,
             rolloverSound=None,
             clickSound=None,
             command=self.app.userExit,
