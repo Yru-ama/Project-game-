@@ -1,6 +1,5 @@
 import os
 import json
-import socket
 import select
 import math
 import random
@@ -73,11 +72,13 @@ def _charger_modele_avec_fallback(loader, chemin_principal, fallback="models/smi
 class Zombie:
     def __init__(self,app,chemin,chemin_animation,x,y,z,cTrav,sol_handler):
         self.pv = 100
+        self.est_anime = False
         try:
             self.model = Actor(chemin,{"neutre": chemin_animation,
                                        "zombie_walk-a": chemin_animation,
                                        "poing": chemin_animation})
             self.model.loop("neutre")
+            self.est_anim = True
             print(f"[OK] Acteur zombie chargé : {chemin}")
         except Exception as e:
             print(f"[WARN] Impossible de charger l'acteur zombie : {e}")
@@ -110,36 +111,37 @@ class Zombie:
 
     
     
-    def suivre_joueur(self, joueur_pos,vitesse, dt):
+    def suivre_joueur(self, monde_jeu, vitesse, dt):
         pos_zombie = self.model.getPos()
+        joueur_pos = monde_jeu.joueur.getPos() 
         direction = joueur_pos - pos_zombie
-        direction.z =0
+        direction.z = 0
         distance = direction.length()
-
-        if distance > 1:  # Seuil pour éviter les oscillations
+        if distance > 1.5:  
             direction.normalize()
             self.model.setPos(pos_zombie + direction * vitesse * dt)
-
             angle = math.degrees(math.atan2(-direction.x, direction.y))
             self.model.setH(angle)
-            if self.model.getCurrentAnim() != "zombie_walk-a":
+            if self.est_anime and self.model.getCurrentAnim() != "zombie_walk-a":
                 self.model.loop("zombie_walk-a")
         else:
-           
-           
-           ##self.model.stop()  # Arrêter l'animation de marche quand proche du joueur
-            if self.model.getCurrentAnim() != "neutre":
+            if self.est_anime and self.model.getCurrentAnim() != "neutre":
                 self.model.loop("neutre")
-            self._attaquer_joueur()
+            self._attaquer_joueur(monde_jeu)
         self._update_barre_vie()
-    def _attaquer_joueur(self):
+
+    def _attaquer_joueur(self, monde_jeu):
         maintenant = time.time()
         if not hasattr(self, "_dernier_attak"):
             self._dernier_attak = 0
-        if maintenant - self._dernier_attak >= 0.5:  # Délai d'attaque de 0.5 secondes
+        if maintenant - self._dernier_attak >= 1.0:  
             self._dernier_attak = maintenant
-            return True  # Attaque réussie
-        return False  # Attaque en cooldown
+            degats = 10
+            monde_jeu.sante = max(0, monde_jeu.sante - degats)
+            print(f"[ZOMBIE] Aïe ! Le joueur perd {degats} PV. Reste: {monde_jeu.sante}")
+            return True 
+        return False
+    
     def _update_barre_vie(self):
         pos = self.model.getPos()
        
@@ -159,13 +161,17 @@ class Zombie:
         self.model.removeNode()
         self.barre_fond.removeNode()
         self.barre_vie_node.removeNode()
+
 class MondeJeu:
     def __init__(self, app, client_socket, joueur_id):
         self.app                   = app
         self.client_socket         = client_socket
         self.mon_id                = str(joueur_id)
         self.autres_joueurs_models = {}
-        self.autres_joueurs_maps   = {}   
+        self.autres_joueurs_maps   = {}
+        self.zombies_models        = {}
+        self.zombies_targets       = {}
+        self.liste_zombies = []   
         self._recv_buffer          = ""
         self._connecte             = True
 
@@ -198,7 +204,6 @@ class MondeJeu:
         self.CAMERA_DIST_MIN = 2.0
         self.CAMERA_DIST_MAX = 10.0
         self.camera_pos_lissee = None
-        self.zombies = []
         self.app.setFrameRateMeter(True)
         self.app.setBackgroundColor(0.53, 0.81, 0.98, 1.0)
         fog = Fog("brouillard")
@@ -310,8 +315,15 @@ class MondeJeu:
         self.app.taskMgr.add(self.mouvement_joueur, "mouvement_joueur")
         self.app.taskMgr.doMethodLater(0.033, self.update_reseau, "update_reseau")
         self.app.taskMgr.doMethodLater(0.1, self._update_hud_task, "update_hud")
+        self.app.taskMgr.add(self.interpolation_zombies, "interpolation_zombies")
+        self.app.taskMgr.add(self.update_zombies, "update_zombies")
 
-        print(f"[JEU] Joueur #{self.mon_id} prêt  |  ZQSD = déplacer  |  Molette = zoom  |  Échap = libérer souris")
+        # ── Zombies ─────────────────────────────────────────────────────────
+        self.spawn_zombie(5, 5, 0)
+        self.spawn_zombie(-8, 10, 0)
+        self.spawn_zombie(0, -10, 0)
+
+        print(f"[JEU] Joueur #{self.mon_id} prêt  |  ZQSD = déplacer  |  Molette = zoom  |  Échap = libérer souris  |  clique gauche = attaquer")
         raccourcis = "  |  ".join(f"{m['touche_num']} = {m['nom']}" for m in MAPS)
         print(f"[JEU] Maps : {raccourcis}")
 
@@ -347,7 +359,7 @@ class MondeJeu:
         if hasattr(self.joueur,"play"):
             self.joueur.play("poing")
         pj = self.joueur.getPos()
-        for zombie in self.zombies:
+        for zombie in self.liste_zombies:
             pos_zombie=zombie.model.getPos()
             distance = (pj - pos_zombie).length()
             if distance < 3.0:  # Portée d'attaque
@@ -359,7 +371,7 @@ class MondeJeu:
                     degats = 25
                     if zombie.prendre_degats(degats):
                         zombie.mourir()
-                        self.zombies.remove(zombie)
+                        self.liste_zombies.remove(zombie)
                         break  # Attaque un seul zombie à la fois
             else:
                 print(f"[ATTAQUE] Zombie à {distance:.2f} unités - hors de portée.")
@@ -466,6 +478,32 @@ class MondeJeu:
         )
 
     # =========================================================================
+    # ZOMBIES
+    # =========================================================================
+
+    def spawn_zombie(self, x, y, z):
+        # Remplace les chemins par ceux de tes vrais fichiers .glb
+        chemin_modele = "../zombie1.glb"
+        chemin_anim = "../animations.glb" 
+        nouveau_zombie = Zombie(
+            self.app, 
+            chemin_modele, 
+            chemin_anim, 
+            x, y, z, 
+            self.cTrav, 
+            self.sol_handler
+        )
+        self.liste_zombies.append(nouveau_zombie)
+        print(f"[SPAWN] Un zombie est apparu en X:{x} Y:{y}")
+
+    def update_zombies(self, task):
+        dt = globalClock.getDt()
+        for zombie in self.liste_zombies:
+            if zombie.pv > 0:
+                zombie.suivre_joueur(self, vitesse=2.5, dt=dt)      
+        return task.cont
+    
+    # =========================================================================
     # SOURIS
     # =========================================================================
 
@@ -542,6 +580,36 @@ class MondeJeu:
             dist_hit = (hit_pt - pivot).length()
             return max(self.CAMERA_DIST_MIN, dist_hit - 0.3)
         return dist_max
+    
+    # =========================================================================
+    # NOUVEAU : INTERPOLATION LÉGÈRE DES ZOMBIES (Lissage visuel)
+    # =========================================================================
+    def interpolation_zombies(self, task):
+        if not self._connecte:
+            return task.done
+            
+        dt = globalClock.getDt()
+        lerp_speed = 12.0 
+        
+        for z_id, target in list(self.zombies_targets.items()):
+            if z_id in self.zombies_models:
+                model = self.zombies_models[z_id]
+                
+                # Interpolation Linéaire de la position XYZ
+                actuelle = model.getPos()
+                nx = actuelle.x + (target["x"] - actuelle.x) * lerp_speed * dt
+                ny = actuelle.y + (target["y"] - actuelle.y) * lerp_speed * dt
+                nz = actuelle.z + (target["z"] - actuelle.z) * lerp_speed * dt
+                model.setPos(nx, ny, nz)
+                
+                # Interpolation propre de la rotation (H) pour éviter les sauts de cadran (360°/0°)
+                actuelle_h = model.getH()
+                diff_h = target["h"] - actuelle_h
+                while diff_h > 180:  diff_h -= 360
+                while diff_h < -180: diff_h += 360
+                model.setH(actuelle_h + diff_h * lerp_speed * dt)
+                
+        return task.cont
 
     # =========================================================================
     # CAMÉRA
@@ -755,22 +823,7 @@ class MondeJeu:
             self.joueur.setZ(sol_z)
 
         self._update_camera(dt)
-        for zombie in self.zombies:
-            zombie.suivre_joueur(self.joueur.getPos(), vitesse=2.0, dt=dt)
-
-            if zombie._attaquer_joueur():
-                pos_zombie = zombie.model.getPos()
-                dist = (self.joueur.getPos() - pos_zombie).length()
-                if dist < 1.5:
-                    self.sante -= 10
-                    self.sante = max(0, self.sante)
-                    ratio = self.sante / 100.0
-                    self.hud_vie_barre["frameSize"] = (0, 0.44 * ratio, 0, 0.048)
-                    self.hud_vie_texte.setText(f"PV  {self.sante} / 100")
-                    if self.sante <= 0 and not self.mort:
-                        self.mort = True
-                        self.game_over()
-        if len(self.zombies) == 0 and self.map_actuelle_idx != 0 and not self.mort:
+        if len(self.zombies_models) == 0 and self.map_actuelle_idx != 0 and not self.mort:
             self.mort = True
             self._afficher_ecran_victoire()
         self._zombie_sol_counter += 1
@@ -780,8 +833,8 @@ class MondeJeu:
             if self.zombie_sol_handler.getNumEntries() > 0:
                 self.zombie_sol_handler.sortEntries()
                 sol_z = self.zombie_sol_handler.getEntry(0).getSurfacePoint(self.map_node).z
-                for zombie in self.zombies:
-                    zombie.model.setZ(sol_z)
+                for z_id, zombie in self.zombies_models.items():
+                    zombie.model.setZ(z_id)
                 
         
         ## teleportation niveau 2
@@ -967,10 +1020,14 @@ class MondeJeu:
     def _on_deconnexion(self):
         self._connecte = False
         print("[RESEAU] Déconnecté du serveur.")
-        for j_id, model in list(self.autres_joueurs_models.items()):
+        for model in list(self.autres_joueurs_models.items()):
             model.removeNode()
         self.autres_joueurs_models.clear()
         self.autres_joueurs_maps.clear()
+        for model in list(self.zombies_models.items()):
+            model.removeNode()
+        self.zombies_models.clear()
+        self.zombies_targets.clear()
         try:
             OnscreenText(
                 text="Déconnecté du serveur", pos=(0, 0), scale=0.08,
@@ -983,9 +1040,11 @@ class MondeJeu:
     def _traiter_donnees(self, data_str):
         try:
             tous = json.loads(data_str)
+            donnees_joueurs = tous.get("joueurs", {})
+            donnees_zombies = tous.get("zombies", {})
 
             # ── Nettoyer les joueurs déconnectés ──────────────────────────
-            ids_recus = {str(k) for k in tous.keys() if str(k) != self.mon_id}
+            ids_recus = {str(k) for k in donnees_joueurs.keys() if str(k) != self.mon_id}
             for j_id in list(self.autres_joueurs_models.keys()):
                 if j_id not in ids_recus:
                     self.autres_joueurs_models[j_id].removeNode()
@@ -994,7 +1053,7 @@ class MondeJeu:
                     print(f"[RESEAU] Joueur {j_id} a quitté la partie.")
 
             # ── Créer / Mettre à jour les autres joueurs ──────────────────
-            for j_id, data in tous.items():
+            for j_id, data in donnees_joueurs.items():
                 if str(j_id) == self.mon_id:
                     continue
 
@@ -1036,6 +1095,36 @@ class MondeJeu:
                     else:
                         # Map différente → masquer sans détruire le modèle
                         autre.hide()
+            zombies_recus = set(donnees_zombies.keys())
+            
+            # Suppression des zombies tués ou disparus du serveur
+            for z_id in list(self.zombies_models.keys()):
+                if z_id not in zombies_recus:
+                    self.zombies_models[z_id].removeNode()
+                    del self.zombies_models[z_id]
+                    if z_id in self.zombies_targets:
+                        del self.zombies_targets[z_id]
+                    print(f"[RESEAU] Zombie {z_id} a disparu.")
+
+            # Création ou mise à jour de la cible visuelle
+            for z_id, z_data in donnees_zombies.items():
+                if z_id not in self.zombies_models:
+                    # Tente de charger le modèle de zombie officiel, sinon charge un smiley
+                    model, est_fallback = _charger_modele_avec_fallback(
+                        self.app.loader, "../zombie1.glb", "models/smiley"
+                    )
+                    if model:
+                        model.reparentTo(self.app.render)
+                        # Si c'est le smiley par défaut, on lui applique une couleur verte distinctive
+                        if est_fallback:
+                            model.setColor(0.2, 0.8, 0.2, 1)
+                        model.setPos(z_data["x"], z_data["y"], z_data["z"])
+                        model.setH(z_data["h"])
+                        self.zombies_models[z_id] = model
+                        print(f"[RESEAU] Zombie {z_id} est apparu.")
+                
+                # Stockage des nouvelles coordonnées pour la tâche d'interpolation (Lerp)
+                self.zombies_targets[z_id] = z_data
 
         except json.JSONDecodeError:
             pass

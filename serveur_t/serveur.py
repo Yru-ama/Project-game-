@@ -1,6 +1,8 @@
 import socket
 import threading
 import json
+import time
+import math
 
 HOST              = '0.0.0.0'
 PORT              = 5555
@@ -8,6 +10,7 @@ DISCOVERY_PORT    = 5556   # Port UDP utilisé pour la découverte automatique
 MAX_JOUEURS       = 4
 
 joueurs      = {}
+zombies = {}
 connections  = {}
 lock         = threading.Lock()
 
@@ -49,6 +52,70 @@ def broadcast(snapshot):
         except OSError:
             pass
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Tickrate Zombie
+# ─────────────────────────────────────────────────────────────────────────────
+def thread_tickrate():
+    tick_rate = 15
+    interval = 1.0 / tick_rate
+    print(f"[SERVEUR] Boucle logique démarrée à {tick_rate} Hz")
+    
+    # Génération initiale de 10 zombies 
+    with lock:
+        for i in range(1, 11):
+            zombies[f"zombie_{i}"] = {
+                "x": float(i * 4 - 20),
+                "y": float(i * 3 - 15),
+                "z": 0.0,
+                "h": 0.0,
+                "pv": 100
+            }
+
+    while True:
+        start_time = time.time()
+        
+        with lock:
+            # L'IA ne tourne que si au moins un joueur est connecté
+            if joueurs:
+                for zid, zpos in zombies.items():
+                    # 1. Trouver le joueur le plus proche
+                    cible_id = None
+                    dist_min = float('inf')
+                    for jid, jpos in joueurs.items():
+                        d = math.sqrt((jpos["x"] - zpos["x"])**2 + (jpos["y"] - zpos["y"])**2)
+                        if d < dist_min:
+                            dist_min = d
+                            cible_id = jid
+                    
+                    # 2. Se déplacer vers la cible
+                    if cible_id is not None:
+                        jpos = joueurs[cible_id]
+                        dx = jpos["x"] - zpos["x"]
+                        dy = jpos["y"] - zpos["y"]
+                        distance = math.sqrt(dx**2 + dy**2)
+                        
+                        if distance > 1.2:  # S'arrêter juste avant d'entrer en collision géométrique interne
+                            vitesse = 3.5  # Vitesse de course des zombies
+                            zpos["x"] += (dx / distance) * vitesse * interval
+                            zpos["y"] += (dy / distance) * vitesse * interval
+                            
+                            # Calcul de l'orientation (Heading) alignée avec Panda3D
+                            angle = -math.degrees(math.atan2(dx, dy))
+                            zpos["h"] = round(angle, 2)
+                            
+                            zpos["x"] = round(zpos["x"], 2)
+                            zpos["y"] = round(zpos["y"], 2)
+            
+            # 3. Préparation et envoi du paquet combiné (Snapshot)
+            snapshot = {
+                "joueurs": dict(joueurs),
+                "zombies": dict(zombies)
+            }
+            broadcast(snapshot)
+            
+        elapsed = time.time() - start_time
+        time.sleep(max(0.001, interval - elapsed))
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Thread par joueur
@@ -57,7 +124,7 @@ def gerer_client(conn, addr, joueur_id):
     print(f"[+] Joueur {joueur_id} connecté depuis {addr}")
 
     with lock:
-        joueurs[joueur_id]     = {"x": 0.0, "y": 0.0, "z": 0.0, "h": 0.0, "anim": "neutre"}
+        joueurs[joueur_id]     = {"x": 0.0, "y": 0.0, "z": 0.0, "h": 0.0}
         connections[joueur_id] = conn
 
     try:
@@ -77,6 +144,9 @@ def gerer_client(conn, addr, joueur_id):
             if not data:
                 break
             buffer += data
+            
+            besoin_broadcast = False
+            
             while "\n" in buffer:
                 ligne, buffer = buffer.split("\n", 1)
                 ligne = ligne.strip()
@@ -86,10 +156,16 @@ def gerer_client(conn, addr, joueur_id):
                     position = json.loads(ligne)
                     with lock:
                         joueurs[joueur_id] = position
-                        snapshot = dict(joueurs)
-                        broadcast(snapshot)
+                    besoin_broadcast = True
                 except json.JSONDecodeError:
                     pass
+            
+            # --- LA CORRECTION EST LÀ : EN DEHORS DE LA BOUCLE ---
+            if besoin_broadcast:
+                with lock:
+                    snapshot = dict(joueurs)
+                broadcast(snapshot)
+                
     except (ConnectionResetError, BrokenPipeError, OSError):
         pass
     finally:
@@ -106,6 +182,8 @@ def demarrer_serveur():
     # Lancer le thread de découverte UDP en arrière-plan
     t_disc = threading.Thread(target=thread_discovery, daemon=True)
     t_disc.start()
+    t_tick = threading.Thread(target=thread_tickrate, daemon=True)
+    t_tick.start()
 
     serveur = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     serveur.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
