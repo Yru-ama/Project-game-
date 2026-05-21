@@ -204,11 +204,12 @@ class MenuPrincipal:
             if sock:
                 sock.close()
             return task.done
-
-        # ── Étape 3 : lancement du monde ─────────────────────────────────────
+        
+        # ── Étape 3 : lancement de l'introduction (puis du monde) ─────────────
         try:
             self.cacher()
-            self.callback(sock, joueur_id)
+            # On lance l'intro en lui passant la connexion réseau et le jeu (self.callback)
+            IntroStarWars(self.app, sock, joueur_id, self.callback)
         except Exception as e:
             print(f"[MONDE] Erreur au chargement : {e}")
             self._erreur_jeu(str(e))
@@ -216,7 +217,6 @@ class MenuPrincipal:
                 sock.close()
             except Exception:
                 pass
-
         return task.done
 
     def _erreur_reseau(self, message):
@@ -243,3 +243,73 @@ class MenuPrincipal:
         self.music.stop()
         self.background.hide()
         self.frame.hide()
+
+from panda3d.core import NodePath, TextNode
+
+class IntroStarWars:
+    def __init__(self, app, sock, joueur_id, callback_fin):
+        self.app = app
+        self.sock = sock
+        self.joueur_id = joueur_id
+        self.callback_fin = callback_fin
+
+        # 1. On force le fond en noir complet
+        self.app.win.setClearColor((0, 0, 0, 1))
+
+        # 2. Point d'ancrage 3D incliné
+        self.intro_node = NodePath("IntroNode")
+        self.intro_node.reparentTo(self.app.render)
+        self.intro_node.setPos(0, 25, -4)
+        self.intro_node.setP(-35) 
+
+        # 3. Création du texte (TextNode)
+        self.text_node = TextNode("TexteStarWars")
+        self.text_node.setText(
+            "Il y a bien longtemps, dans un village loingtain\n"
+            "lointain, très lointain...\n\n"
+            "EPISODE I\n"
+            "Le maire du village tomba malade, très malade.\n\n"
+            "Le reste du village ne pretaire guerre d'attention a cette pathologie,\n"
+            "car au premier regard elle semblait bien ordinaire, \n"
+            "on aurait dit une simple fiévre.\n"
+            "Jusqu'au jour où... Il mourra,\n " 
+            "mais a l'instat ou son coeur arréta de battre dans sa pointrine\n"
+            "Il se leva. Helas! Le regard vide.\n"
+            "En un instant il se jeta sur ses plus proches amis et les dévora,\n"
+            "Sa femme et ses enfants ainsi que le medecin eurent pris la fuite.\n"
+            "Le domicile du Maire fut sellé,\n"
+            "mais les proches du défunt furent tous contaminés,\n\n"
+            "Tous dans se village sont morts contanimés par cet etrange virus,\n"
+            "sans que personne en dehors de ce village ne s'en rendent compte.\n\n"
+            "2 semaines apres cette tragédie tu as eu le malheur de t'y rendre,\n"
+            "le village se trouvé sur le chemin de ta randonnée, \n" 
+            "toi qui cherché simplement a boire et à manger.\n"
+            "ne savais pas encore ou tu aller mettre les pieds\n\n"
+            "C'est ici que ton aventure commence..."
+        )
+        self.text_node.setAlign(TextNode.ACenter)
+        self.text_node.setTextColor(1, 0.85, 0.2, 1)
+
+        # 4. Association au NodePath
+        self.text_path = self.intro_node.attachNewNode(self.text_node)
+        self.text_path.setScale(0.35)
+
+        # 5. Animation et commandes
+        self.vitesse_defilement = 0.001
+        self.limite_hauteur = 30.0
+        self.app.taskMgr.add(self._animer_intro, "AnimationIntroStarWars")
+        self.app.accept("space", self._terminer_intro)
+
+    def _animer_intro(self, task):
+        self.text_path.setZ(self.text_path.getZ() + self.vitesse_defilement * task.time)
+        if self.text_path.getZ() > self.limite_hauteur:
+            self._terminer_intro()
+            return task.done
+        return task.cont
+
+    def _terminer_intro(self):
+        self.app.taskMgr.remove("AnimationIntroStarWars")
+        self.app.ignore("space")
+        self.intro_node.removeNode()
+        # Lance enfin le jeu
+        self.callback_fin(self.sock, self.joueur_id)
