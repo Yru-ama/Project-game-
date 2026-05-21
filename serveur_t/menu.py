@@ -95,6 +95,14 @@ class MenuPrincipal:
             align=TextNode.ARight,
         )
 
+        #music
+
+        self.music = self.app.loader.loadSfx("../Son/forest.ogg")
+        self.music.setLoop(True)
+        self.music.setVolume(0.5)
+        self.music.play()
+
+        
     # ─────────────────────────────────────────────────────────────────────────
     # Découverte automatique UDP
     # Envoie un broadcast sur le réseau local et attend la réponse du serveur.
@@ -232,5 +240,6 @@ class MenuPrincipal:
         self.label_statut.setFg(couleur)
 
     def cacher(self):
+        self.music.stop()
         self.background.hide()
         self.frame.hide()

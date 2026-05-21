@@ -4,6 +4,7 @@ import socket
 import select
 import math
 import random
+import time
 from panda3d.core import (
     Filename, AmbientLight, DirectionalLight,
     CollisionTraverser, CollisionNode, CollisionHandlerQueue,
@@ -11,7 +12,7 @@ from panda3d.core import (
     BitMask32, TextNode, WindowProperties, Point3, CollisionSegment,
     CardMaker,NodePath,Fog, AntialiasAttrib
 )
-from direct.gui.DirectGui import DirectFrame, OnscreenText,DirectWaitBar
+from direct.gui.DirectGui import DirectButton, DirectFrame, OnscreenText,DirectWaitBar
 from direct.showbase.ShowBaseGlobal import globalClock
 from direct.actor.Actor import Actor
 from panda3d.core import BillboardEffect
@@ -36,14 +37,14 @@ MAPS = [
     {
         "nom":        "Lobby",
         "chemin_rel": "Lobby.glb",
-        "spawn":      (0.0, 0.0, 0.0),
-        "scale":      -1.0,           
+        "spawn":      (0.0, 0.0, 10.0),
+        "scale":      3.0,           
         "touche_num": "1",
     },
     {
         "nom":        "niveau1",
         "chemin_rel": "low_poly_forest_1.glb",
-        "spawn":      (0.0, 0.0, 0.0),
+        "spawn":      (0.0, 0.0, 10.0),
         "scale":      3.0,
         "touche_num": "2",
     },
@@ -115,7 +116,7 @@ class Zombie:
         direction.z =0
         distance = direction.length()
 
-        if distance > 1.5:  # Seuil pour éviter les oscillations
+        if distance > 1:  # Seuil pour éviter les oscillations
             direction.normalize()
             self.model.setPos(pos_zombie + direction * vitesse * dt)
 
@@ -124,10 +125,21 @@ class Zombie:
             if self.model.getCurrentAnim() != "zombie_walk-a":
                 self.model.loop("zombie_walk-a")
         else:
-           self.model.stop()  # Arrêter l'animation de marche quand proche du joueur
-           if self.model.getCurrentAnim() != "neutre":
+           
+           
+           ##self.model.stop()  # Arrêter l'animation de marche quand proche du joueur
+            if self.model.getCurrentAnim() != "neutre":
                 self.model.loop("neutre")
+            self._attaquer_joueur()
         self._update_barre_vie()
+    def _attaquer_joueur(self):
+        maintenant = time.time()
+        if not hasattr(self, "_dernier_attak"):
+            self._dernier_attak = 0
+        if maintenant - self._dernier_attak >= 0.5:  # Délai d'attaque de 0.5 secondes
+            self._dernier_attak = maintenant
+            return True  # Attaque réussie
+        return False  # Attaque en cooldown
     def _update_barre_vie(self):
         pos = self.model.getPos()
        
@@ -161,8 +173,13 @@ class MondeJeu:
         self.map_actuelle_idx     = 0     
         self.map_node             = None  
         self._transition_en_cours = False
+        self.musique_lobby = self.app.loader.loadMusic("../Son/son_lobby.wav")
+        self.musique_lobby.setLoop(True)
+        self.musique_lobby.setVolume(0.05)
+        self.musique_lobby.play()
 
         self.sante   = 100
+        self.mort     = False
         self.vitesse = 5.0
         self.direction = {"avant": False, "arriere": False,
                           "gauche": False, "droite": False}
@@ -411,6 +428,15 @@ class MondeJeu:
 
         if idx != 0:
                 self._spawn_vague(nombre=self.niveau*3)
+        if idx == 0:
+            self.musique_lobby = self.app.loader.loadMusic("../Son/son_lobby.wav")
+            self.musique_lobby.setLoop(True)
+            self.musique_lobby.setVolume(0.5)
+            self.musique_lobby.play()
+        else:
+            if hasattr(self, "musique_lobby"):
+                self.musique_lobby.stop()
+
         self._actualiser_visibilite_autres_joueurs()
         if hasattr(self, "hud_map_nom"):
             self.hud_map_nom.setText(f"Map : {nom_map}")
@@ -732,6 +758,21 @@ class MondeJeu:
         for zombie in self.zombies:
             zombie.suivre_joueur(self.joueur.getPos(), vitesse=2.0, dt=dt)
 
+            if zombie._attaquer_joueur():
+                pos_zombie = zombie.model.getPos()
+                dist = (self.joueur.getPos() - pos_zombie).length()
+                if dist < 1.5:
+                    self.sante -= 10
+                    self.sante = max(0, self.sante)
+                    ratio = self.sante / 100.0
+                    self.hud_vie_barre["frameSize"] = (0, 0.44 * ratio, 0, 0.048)
+                    self.hud_vie_texte.setText(f"PV  {self.sante} / 100")
+                    if self.sante <= 0 and not self.mort:
+                        self.mort = True
+                        self.game_over()
+        if len(self.zombies) == 0 and self.map_actuelle_idx != 0 and not self.mort:
+            self.mort = True
+            self._afficher_ecran_victoire()
         self._zombie_sol_counter += 1
         if self._zombie_sol_counter >= 10:
             self._zombie_sol_counter = 0
@@ -741,6 +782,7 @@ class MondeJeu:
                 sol_z = self.zombie_sol_handler.getEntry(0).getSurfacePoint(self.map_node).z
                 for zombie in self.zombies:
                     zombie.model.setZ(sol_z)
+                
         
         ## teleportation niveau 2
 
@@ -758,6 +800,128 @@ class MondeJeu:
                     self._demander_changement_map(zone["map_idx"])
 
         return task.cont
+    
+    def _afficher_ecran_victoire(self):
+        self._est_mort = True  # empêche de relancer plusieurs fois
+        self.app.taskMgr.remove("mouvement_joueur")
+        self._ecran_victoire = DirectFrame(
+        frameColor=(0.85, 0.75, 0.55, 0.5),
+        frameSize=(-0.7, 0.7, -0.5, 0.5),
+        pos=(0, 0, 0),
+                    )
+        OnscreenText(
+        text="NIVEAU TERMINÉ !",
+        parent=self._ecran_victoire,
+        pos=(0, 0.25),
+        scale=0.12,
+        fg=(1, 1, 1, 1),
+        shadow=(0, 0, 0, 1),
+        )
+        DirectButton(
+        text="Rejouer",
+        parent=self._ecran_victoire,
+        scale=0.08,
+        pos=(0, 0, 0.05),
+        frameSize=(-3.2, 3.2, -0.65, 0.90),
+        frameColor=(0.55, 0.40, 0.20, 0.95),
+        text_fg=(0.15, 0.10, 0.05, 1.0),
+        relief=5,
+        rolloverSound=None,
+        clickSound=None,
+        command=self._rejouer,
+    )
+        DirectButton(
+        text="⌂   Retour au Lobby",
+        parent=self._ecran_victoire,
+        scale=0.08,
+        pos=(0, 0, -0.12),
+        frameSize=(-3.2, 3.2, -0.65, 0.90),
+        frameColor=(0.55, 0.40, 0.20, 0.95),
+        text_fg=(0.15, 0.10, 0.05, 1.0),
+        relief=5,
+        rolloverSound=None,
+        clickSound=None,
+        command=self._retour_lobby_mort,
+    )
+        self._liberer_souris()
+        self.app.taskMgr.remove("mouvement_joueur")
+
+    def game_over(self):
+        self._ecran_mort = DirectFrame(
+        frameColor=(0.85, 0.75, 0.55, 0.5),
+        frameSize=(-0.7, 0.7, -0.5, 0.5),
+        pos=(0, 0, 0),
+        )
+        OnscreenText(
+        text="VOUS ÊTES MORT",
+        parent=self._ecran_mort,
+        pos=(0, 0.2),
+        scale=0.12,
+        fg=(1, 1, 1, 1),
+        shadow=(0, 0, 0, 1),
+        )
+
+        DirectButton(
+        text="Rejouer",
+        parent=self._ecran_mort,
+        scale=0.08,
+        pos=(0, 0, 0.08),
+        frameSize=(-3.2, 3.2, -0.65, 0.90),
+        frameColor=(0.55, 0.40, 0.20, 0.95),
+        text_fg=(0.15, 0.10, 0.05, 1.0),
+        relief=5,
+        rolloverSound=None,
+        clickSound=None,
+        command=self._rejouer,
+        )
+        DirectButton(
+            text="Retour au Lobby",
+            parent=self._ecran_mort,
+            scale=0.08,
+            pos=(0, 0, -0.12),
+            frameSize=(-3.2, 3.2, -0.65, 0.90),
+            frameColor=(0.55, 0.40, 0.20, 0.95),
+            text_fg=(0.15, 0.10, 0.05, 1.0),
+            relief=5,
+            rolloverSound=None,
+            clickSound=None,
+            command=self._retour_lobby_mort,
+            )
+        self._liberer_souris()
+        self.app.taskMgr.remove("mouvement_joueur")
+    def _rejouer(self):
+        self.sante = 100
+        self.hud_vie_barre["frameSize"] = (0, 0.44, 0, 0.048)
+        self.hud_vie_texte.setText("PV  100 / 100")
+        for zombie in self.zombies:
+            zombie.mourir()
+        self.zombies.clear()
+        self._spawn_vague(nombre=self.niveau*3)
+        info= MAPS[self.map_actuelle_idx]
+        sx, sy, sz = info["spawn"]
+        self.joueur.setPos(sx, sy, sz)
+        self._capturer_souris()
+        self.app.taskMgr.add(self.mouvement_joueur, "mouvement_joueur")
+        self.mort = False
+        if hasattr(self,"_ecran_mort"):
+            self._ecran_mort.destroy()
+        if hasattr(self,"_ecran_victoire"):
+            self._ecran_victoire.destroy()
+    
+    def _retour_lobby_mort(self):
+        self.sante = 100
+        self.hud_vie_barre["frameSize"] = (0, 0.44, 0, 0.048)
+        self.hud_vie_texte.setText("PV  100 / 100")
+        self._capturer_souris()
+        self.app.taskMgr.add(self.mouvement_joueur, "mouvement_joueur")
+        if hasattr(self,"_ecran_mort"):
+            self._ecran_mort.destroy()
+        if hasattr(self,"_ecran_victoire"):
+            self._ecran_victoire.destroy()
+        self.mort = False
+        self._demander_changement_map(0)
+        
+
 
     # =========================================================================
     # RÉSEAU
