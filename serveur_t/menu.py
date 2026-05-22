@@ -97,7 +97,7 @@ class MenuPrincipal:
 
         #music
 
-        self.music = self.app.loader.loadSfx("../Son/forest.ogg")
+        self.music = self.app.loader.loadSfx("../Son/Son/tomomi_kato-improvisation_198-525614.mp3")
         self.music.setLoop(True)
         self.music.setVolume(0.5)
         self.music.play()
