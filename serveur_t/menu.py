@@ -97,7 +97,7 @@ class MenuPrincipal:
 
         #music
 
-        self.music = self.app.loader.loadSfx("../Son/Son/tomomi_kato-improvisation_198-525614.mp3")
+        self.music = self.app.loader.loadSfx("../Son/forest.ogg")
         self.music.setLoop(True)
         self.music.setVolume(0.5)
         self.music.play()
@@ -247,6 +247,10 @@ class MenuPrincipal:
 from panda3d.core import NodePath, TextNode
 
 class IntroStarWars:
+    from panda3d.core import NodePath, TextNode, Filename
+import os
+
+class IntroStarWars:
     def __init__(self, app, sock, joueur_id, callback_fin):
         self.app = app
         self.sock = sock
@@ -256,13 +260,21 @@ class IntroStarWars:
         # 1. On force le fond en noir complet
         self.app.win.setClearColor((0, 0, 0, 1))
 
+        # ──LA MUSIQUE ───────────────────────────────────────
+        # On charge et on lance la musique de l'intro directement
+        self.music_intro = self.app.loader.loadSfx("../Son/tomomi_kato-improvisation_198-525614.ogg")
+        self.music_intro.setLoop(False)
+        self.music_intro.setVolume(1.0)
+        self.music_intro.play()
+        # ─────────────────────────────────────────────────────────────────────
+
         # 2. Point d'ancrage 3D incliné
         self.intro_node = NodePath("IntroNode")
         self.intro_node.reparentTo(self.app.render)
-        self.intro_node.setPos(0, 25, -4)
+        self.intro_node.setPos(0, 20, -4)
         self.intro_node.setP(-35) 
 
-        # 3. Création du texte (TextNode)
+        # 3. Création du texte (TextNode corrigé)
         self.text_node = TextNode("TexteStarWars")
         self.text_node.setText(
             "Il y a bien longtemps, dans un village\n"
@@ -308,6 +320,10 @@ class IntroStarWars:
         return task.cont
 
     def _terminer_intro(self):
+        # On coupe la musique proprement si elle a réussi à se lancer
+        if hasattr(self, 'music_intro') and self.music_intro:
+            self.music_intro.stop()
+
         self.app.taskMgr.remove("AnimationIntroStarWars")
         self.app.ignore("space")
         self.intro_node.removeNode()
