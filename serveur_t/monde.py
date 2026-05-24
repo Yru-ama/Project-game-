@@ -95,11 +95,10 @@ class Zombie:
         # Barre verte
         cm = CardMaker("barre_vie")
         cm.setFrame(-0.5, 0.5, -0.05, 0.05)
-        self.barre_vie_node = app.render.attachNewNode(cm.generate())
+        self.barre_vie_node = self.barre_fond.attachNewNode(cm.generate())
         self.barre_vie_node.setColor(0.2, 0.8, 0.2, 1)
-        self.barre_vie_node.setBillboardPointEye()
-
-        self._update_barre_vie()
+        self.barre_vie_node.setY(-0.01)
+        
         # ── Collision sol ─────────────────────────────────────────────
         ray_node = CollisionNode("zombie_sol_ray")
         ray_node.addSolid(CollisionRay(0, 0, 2, 0, 0, -1))
@@ -142,10 +141,8 @@ class Zombie:
         return False  # Attaque en cooldown
     def _update_barre_vie(self):
         pos = self.model.getPos()
-       
-        self.barre_fond.setPos(pos.x, pos.y- 0.01, pos.z + 2)
-        self.barre_vie_node.setPos(pos.x, pos.y, pos.z + 2)
-        ratio = self.pv / 100.0
+        self.barre_fond.setPos(pos.x, pos.y, pos.z + 2)
+        ratio = max(0.0, self.pv / 100.0) 
         self.barre_vie_node.setScale(ratio, 1, 1)
 
     def prendre_degats(self, degats):
