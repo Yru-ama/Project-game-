@@ -307,7 +307,7 @@ class IntroStarWars:
         self.text_path.setScale(0.35)
 
         # 5. Animation et commandes
-        self.vitesse_defilement = 0.001
+        self.vitesse_defilement = 2.0  # unités par seconde
         self.limite_hauteur = 30.0
         self.app.taskMgr.add(self._animer_intro, "AnimationIntroStarWars")
         self.app.accept("space", self._terminer_intro)

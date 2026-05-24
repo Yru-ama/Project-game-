@@ -257,6 +257,9 @@ class MondeJeu:
         self.zombie_cTrav = CollisionTraverser()
         self.zombie_sol_handler = CollisionHandlerQueue()
         self._zombie_sol_counter = 0
+        self.sauter = False
+        self.vitesse_saut = 0.0
+        self.sol_z = 0.0
 
         
         self.niveau = 1
@@ -323,6 +326,9 @@ class MondeJeu:
         self.interaction = etat
     
     def _anim_saut(self):
+        if not self.sauter:      # empêche de re-sauter en l'air
+            self.sauter = True
+            self.vitesse_saut = 5.0  # force du saut
         if hasattr(self.joueur, "play"):
             self.joueur.play("saut")
 
@@ -747,13 +753,21 @@ class MondeJeu:
                 else:
                     if anim_actuelle != "neutre":
                         self.joueur.loop("neutre")
-            
         self.cTrav.traverse(self.app.render)
         if self.sol_handler.getNumEntries() > 0:
             self.sol_handler.sortEntries()
             sol_z = self.sol_handler.getEntry(0).getSurfacePoint(self.app.render).z
-            self.joueur.setZ(sol_z)
-
+            self.sol_z = sol_z
+            if not self.sauter:
+                self.joueur.setZ(sol_z)
+        if self.sauter:
+            self.vitesse_saut -= 9.81 * dt  #gravité
+            self.joueur.setZ(self.joueur.getZ() + self.vitesse_saut * dt)
+            if self.joueur.getZ() <= self.sol_z:
+                self.joueur.setZ(self.sol_z)
+                self.sauter = False
+                self.vitesse_saut = 0.0  # réinitialisation pour le prochain saut
+        
         self._update_camera(dt)
         for zombie in self.zombies:
             zombie.suivre_joueur(self.joueur.getPos(), vitesse=2.0, dt=dt)
@@ -800,6 +814,7 @@ class MondeJeu:
                     self._demander_changement_map(zone["map_idx"])
 
         return task.cont
+    
     
     def _afficher_ecran_victoire(self):
         self._est_mort = True  # empêche de relancer plusieurs fois
