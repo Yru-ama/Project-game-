@@ -136,7 +136,7 @@ class Zombie:
         maintenant = time.time()
         if not hasattr(self, "_dernier_attak"):
             self._dernier_attak = 0
-        if maintenant - self._dernier_attak >= 0.5:  # Délai d'attaque de 0.5 secondes
+        if maintenant - self._dernier_attak >= 0.01:  # Délai d'attaque de 0.1 secondes
             self._dernier_attak = maintenant
             return True  # Attaque réussie
         return False  # Attaque en cooldown
@@ -429,6 +429,9 @@ class MondeJeu:
 
     def _executer_changement_map(self, task, idx):
         """Task différée : effectue le vrai changement de map."""
+        for zombie in self.zombies:
+            zombie.mourir()
+        self.zombies.clear()
         map_fallback = self._charger_map(idx, repositionner=True)
         nom_map = MAPS[idx]["nom"]
 
@@ -761,7 +764,7 @@ class MondeJeu:
             if not self.sauter:
                 self.joueur.setZ(sol_z)
         if self.sauter:
-            self.vitesse_saut -= 9.81 * dt  #gravité
+            self.vitesse_saut -= 20* dt  #gravité
             self.joueur.setZ(self.joueur.getZ() + self.vitesse_saut * dt)
             if self.joueur.getZ() <= self.sol_z:
                 self.joueur.setZ(self.sol_z)
@@ -934,6 +937,11 @@ class MondeJeu:
         if hasattr(self,"_ecran_victoire"):
             self._ecran_victoire.destroy()
         self.mort = False
+
+        for zombie in self.zombies:
+            zombie.mourir()
+        self.zombies.clear()
+
         self._demander_changement_map(0)
         
 
