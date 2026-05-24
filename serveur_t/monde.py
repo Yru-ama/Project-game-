@@ -575,7 +575,7 @@ class MondeJeu:
 
         ox = -dist * math.sin(yaw_r) * math.cos(pitch_r)
         oy = -dist * math.cos(yaw_r) * math.cos(pitch_r)
-        oz =  dist * math.sin(-pitch_r) + self.CAMERA_PIVOT_Z  # Inversion pitch restaurée de monde1.py
+        oz =  dist * math.sin(pitch_r) + self.CAMERA_PIVOT_Z  
         cam_ideale = Point3(pj.x + ox, pj.y + oy, pj.z + oz)
 
         # Collision caméra activée
