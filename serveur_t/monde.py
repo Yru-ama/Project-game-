@@ -276,7 +276,7 @@ class MondeJeu:
         alight = AmbientLight("ambiant")
         alight.setColor((0.4, 0.4, 0.55, 1))
         self.app.render.setLight(self.app.render.attachNewNode(alight))
-        self.app.render.setAntialias(AntialiasAttrib.MAuto)
+        self.app.render.setAntialias(AntialiasAttrib.MNone)
         dlight = DirectionalLight("directionnel")
         dlight.setColor((1.0, 0.95, 0.8, 1))
         dlnp = self.app.render.attachNewNode(dlight)
