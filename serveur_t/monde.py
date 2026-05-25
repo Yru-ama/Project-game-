@@ -7,6 +7,7 @@ import random
 import time
 from panda3d.core import (
     Filename, AmbientLight, DirectionalLight,
+    PointLight,
     CollisionTraverser, CollisionNode, CollisionHandlerQueue,
     CollisionRay, CollisionSphere, CollisionHandlerPusher,
     BitMask32, TextNode, WindowProperties, Point3, CollisionSegment,
@@ -42,12 +43,19 @@ MAPS = [
         "touche_num": "1",
     },
     {
-        "nom":        "niveau1",
+        "nom":        "niveau 1",
         "chemin_rel": "low_poly_forest_1.glb",
         "spawn":      (0.0, 0.0, 10.0),
         "scale":      3.0,
         "touche_num": "2",
     },
+    {
+        "nom":        "niveau 2",
+        "chemin_rel": "backroom.glb",
+        "spawn":      (0.0, 0.0, -15.0),
+        "scale":      1.0,
+        "touche_num": "3",
+    }
 ]
 
 
@@ -78,6 +86,7 @@ class Zombie:
             self.model = Actor(chemin,{"neutre": chemin_animation,
                                        "zombie_walk-a": chemin_animation,
                                        "poing": chemin_animation})
+            print(self.model.getAnimNames())
             self.model.loop("neutre")
             print(f"[OK] Acteur zombie chargé : {chemin}")
         except Exception as e:
@@ -85,6 +94,8 @@ class Zombie:
             self.model = app.loader.loadModel("models/smiley")
         self.model.reparentTo(app.render)
         self.model.setPos(x, y, z)
+        self.cible_x = x
+        self.cible_y = y
         self.model.setScale(0.5)
         # Fond gris
         cm_fond = CardMaker("barre_fond")
@@ -136,7 +147,7 @@ class Zombie:
         maintenant = time.time()
         if not hasattr(self, "_dernier_attak"):
             self._dernier_attak = 0
-        if maintenant - self._dernier_attak >= 0.01:  # Délai d'attaque de 0.1 secondes
+        if maintenant - self._dernier_attak >= 0.1:  # Délai d'attaque de 0.1 secondes
             self._dernier_attak = maintenant
             return True  # Attaque réussie
         return False  # Attaque en cooldown
@@ -170,6 +181,7 @@ class MondeJeu:
         self.autres_joueurs_maps   = {}   
         self._recv_buffer          = ""
         self._connecte             = True
+        self.niveau_completes     = set()
 
         # ── Multi-maps ────────────────────────────────────────────────────────
         self.map_actuelle_idx     = 0     
@@ -340,6 +352,8 @@ class MondeJeu:
     def _anim_tir(self):
         if hasattr(self.joueur, "play"):
             self.joueur.play("tir")
+   
+   
     def _spawner_zombie(self, x, y, z):
         return Zombie(self.app, self.chemin_zombie,self.chemin_perso, x, y, z,self.zombie_cTrav,self.zombie_sol_handler) 
     
@@ -392,6 +406,8 @@ class MondeJeu:
         self.map_node.setPos(0, 0, 0)
         self.map_node.reparentTo(self.app.render)
         self.map_node.setCollideMask(BitMask32.bit(1))
+        if idx ==2:
+            self.map_node.setTwoSided(True)
 
         if map_fallback:
             self.map_node.setScale(2)
@@ -431,13 +447,72 @@ class MondeJeu:
         nom_map = MAPS[idx]["nom"]
 
         if idx == 0:
+            if 1 not in self.niveau_completes and 2 not in self.niveau_completes:
+                self.hud_objectifs.setText("Allons voir dans la maison jaune...")
+            elif 1 in self.niveau_completes and 2 not in self.niveau_completes:
+                self.hud_objectifs.setText("Il y a une autre maison, à gauche...")
+            elif 2 in self.niveau_completes and 1 not in self.niveau_completes:
+                self.hud_objectifs.setText("il vous manque une maison à visiter...")
+            else:
+                self.hud_objectifs.setText("Bravo, vous avez visité les 2 maisons !")
+            
             self.musique_lobby = self.app.loader.loadMusic("../Son/son_lobby.wav")
             self.musique_lobby.setLoop(True)
             self.musique_lobby.setVolume(0.5)
             self.musique_lobby.play()
+            alight = AmbientLight("ambiant")
+            alight.setColor((0.4, 0.4, 0.55, 1))
+            self.app.render.setLight(self.app.render.attachNewNode(alight))
+            self.app.render.setAntialias(AntialiasAttrib.MAuto)
+            dlight = DirectionalLight("directionnel")
+            dlight.setColor((1.0, 0.95, 0.8, 1))
+            dlnp = self.app.render.attachNewNode(dlight)
+            dlnp.setHpr(45, -60, 0)
+            self.app.render.setLight(dlnp)
+            fog = Fog("brouillard")
+            fog.setColor(0.7, 0.8, 0.9)
+            fog.setExpDensity(0.008)
+            self.app.render.setFog(fog)
+
         else:
             if hasattr(self, "musique_lobby"):
                 self.musique_lobby.stop()
+        if idx == 1:
+            self._afficher_soustitres("Purée il y a des zombies attentions")
+        if idx == 2:
+            self._afficher_soustitres("Waaa encore des zombies c'est trop !!")
+            fog = Fog("brouillard")
+            fog.setColor(0.05, 0.05, 0.03)
+            fog.setExpDensity(0.05)
+            self.app.render.setFog(fog)
+            self.app.setBackgroundColor(0.02, 0.02, 0.02, 1.0)
+            self.app.render.setLightOff()
+            plight = PointLight("lampe_joueur")
+            plight.setColor((1, 0.9, 0.7, 1))      # teinte chaude/jaune
+            plight.setAttenuation((1, 0.02, 0.001))  # (constante, linéaire, quadratique) → portée courte
+            self.plight_np = self.joueur.attachNewNode(plight)  # attaché AU joueur
+            self.plight_np.setPos(0, 0, 3)         # légèrement au dessus
+            self.app.render.setLight(self.plight_np)
+        else:
+            if hasattr(self, "plight_np") and not self.plight_np.isEmpty():
+                self.app.render.clearLight(self.plight_np)
+                self.plight_np.removeNode()
+                del self.plight_np
+            self.app.render.setLightOff()
+            alight=AmbientLight("ambiant")
+            alight.setColor((0.4,0.4,0.55,1))
+            self.app.render.setLight(self.app.render.attachNewNode(alight))
+            self.app.render.setAntialias(AntialiasAttrib.MAuto)
+            dlight=DirectionalLight("directionnel")
+            dlight.setColor((1.0,0.95,0.8,1))
+            dlnp =self.app.render.attachNewNode(dlight)
+            dlnp.setHpr(45,-60,0)
+            self.app.render.setLight(dlnp)
+            fog = Fog("brouillard")
+            fog.setColor(0.7,0.8,0.9)
+            fog.setExpDensity(0.008)
+            self.app.render.setFog(fog)
+            self.app.setBackgroundColor(0.53,0.81,0.98,1.0)
 
         self._actualiser_visibilite_autres_joueurs()
         if hasattr(self, "hud_map_nom"):
@@ -466,7 +541,13 @@ class MondeJeu:
         self.app.taskMgr.doMethodLater(
             3.0, lambda t: (self.hud_notif.hide(), t.done)[1], "masquer_notif_map"
         )
-
+    def _afficher_soustitres(self, texte, durée=4.0):
+        """Affiche un message temporaire en bas de l'écran (durée personnalisable)."""
+        self.hud_soustitres.setText(texte)
+        self.app.taskMgr.remove("masquer_soustitres")
+        self.app.taskMgr.doMethodLater(
+            durée, lambda t: (self.hud_soustitres.hide(), t.done)[1], "masquer_soustitres"
+        )
     # =========================================================================
     # SOURIS
     # =========================================================================
@@ -641,6 +722,27 @@ class MondeJeu:
             pos=(-1.68, 0.91), scale=0.040,
             fg=HUD_CYAN, shadow=(0,0,0,0.8),
             align=TextNode.ALeft, parent=a2d)
+        
+        self.hud_objectifs = OnscreenText(
+            text = "Allons voir dans la maison en face...",
+            pos = (-1.68, 0.81),
+            scale = 0.055,
+            fg = (1, 1, 0.6, 0.9),
+            shadow = (0, 0, 0, 0.8),
+            align = TextNode.ALeft,
+            parent = a2d,
+            mayChange = True
+        ) 
+        self.hud_soustitres = OnscreenText(
+            text = "",
+            pos = (0, -0.75),
+            scale = 0.050,
+            fg = (1, 1, 1, 1),
+            shadow = (0, 0, 0, 1),
+            align = TextNode.ACenter,
+            parent = a2d,
+            mayChange = True
+        )
 
         raccourcis = "  ".join(f"{m['touche_num']}:{m['nom']}" for m in MAPS)
         OnscreenText(
@@ -680,7 +782,8 @@ class MondeJeu:
                 align=TextNode.ACenter, parent=a2d)
             self.app.taskMgr.doMethodLater(
                 8.0, lambda t: (self.hud_warn.hide(), t.done)[1], "cacher_warn")
-
+        self._afficher_soustitres("Où suis-je ? Que se passe-t-il ? Vais je trouver de l'eau ici ?")
+    
     def _update_hud_task(self, task):
         ratio = max(0.0, self.sante / 100.0)
         self.hud_vie_barre["frameSize"] = (0, 0.44 * ratio, 0, 0.048)
@@ -698,7 +801,7 @@ class MondeJeu:
         total = 1 + len(self.autres_joueurs_models)
         self.hud_joueurs.setText(f"Joueurs sur cette map : {1 + total_meme_map}")
         return task.again
-
+    
     # =========================================================================
     # DÉPLACEMENT
     # =========================================================================
@@ -766,7 +869,39 @@ class MondeJeu:
         
         self._update_camera(dt)
         # Détection attaque zombie → joueur (position venant du serveur)
+        # for zombie in list(self.zombies.values()):
+        #     if zombie._attaquer_joueur():
+        #         pos_zombie = zombie.model.getPos()
+        #         dist = (self.joueur.getPos() - pos_zombie).length()
+        #         if dist < 1.5:
+        #             self.sante -= 10
+        #             self.sante = max(0, self.sante)
+        #             ratio = self.sante / 100.0
+        #             self.hud_vie_barre["frameSize"] = (0, 0.44 * ratio, 0, 0.048)
+        #             self.hud_vie_texte.setText(f"PV  {self.sante} / 100")
+        #             if self.sante <= 0 and not self.mort:
+        #                 self.mort = True
+        #                 self.game_over()
+
         for zombie in list(self.zombies.values()):
+            cur_x = zombie.model.getX()
+            cur_y = zombie.model.getY()
+            dx = zombie.cible_x - cur_x
+            dy = zombie.cible_y - cur_y
+            dist2 = dx*dx + dy*dy
+            if dist2 > 0.0025:
+                dist=math.sqrt(dist2)
+                vitesse = 2.0
+                zombie.model.setX(cur_x + dx/dist * vitesse * dt)
+                zombie.model.setY(cur_y + dy/dist * vitesse * dt)
+                if zombie.model.getCurrentAnim() != "zombie_walk-a":
+                    zombie.model.loop("zombie_walk-a")
+                angle = math.degrees(math.atan2(-dx, dy))
+                zombie.model.setH(angle)
+            else:
+                if zombie.model.getCurrentAnim() != "neutre":
+                    zombie.model.loop("neutre")
+
             if zombie._attaquer_joueur():
                 pos_zombie = zombie.model.getPos()
                 dist = (self.joueur.getPos() - pos_zombie).length()
@@ -797,7 +932,8 @@ class MondeJeu:
         ## teleportation niveau 2
 
         zones = [
-                {"pos": (-2.4, 20.4, 0), "rayon": 3.0, "map_idx": 1, "nom": "niveau1"},
+                {"pos": (-2.4, 20.4, 0), "rayon": 2.0, "map_idx": 1, "nom": "niveau 1"},
+                {"pos": (-19.4, 20.0, 0), "rayon": 2.0, "map_idx": 2, "nom": "niveau 2"},
                 ]
         pos_joueur = self.joueur.getPos()
         for zone in zones:
@@ -805,7 +941,7 @@ class MondeJeu:
             dy = pos_joueur.y - zone["pos"][1]
             dist = math.sqrt(dx*dx + dy*dy)
             if dist < zone["rayon"]:
-                self._afficher_notif(f"Appuyez sur \"Entrer\" pour aller en {zone['nom']}", couleur=HUD_CYAN)
+                self._afficher_notif(f"Appuyez sur \"Entrer\" pour aller au {zone['nom']}", couleur=HUD_CYAN)
                 if self.interaction:
                     self._demander_changement_map(zone["map_idx"])
 
@@ -856,6 +992,8 @@ class MondeJeu:
     )
         self._liberer_souris()
         self.app.taskMgr.remove("mouvement_joueur")
+        self.app.taskMgr.remove("update_reseau")
+        self.niveau_completes.add(self.map_actuelle_idx)
 
     def game_over(self):
         self._ecran_mort = DirectFrame(
@@ -900,6 +1038,7 @@ class MondeJeu:
             )
         self._liberer_souris()
         self.app.taskMgr.remove("mouvement_joueur")
+        self.app.taskMgr.remove("update_reseau")
     def _rejouer(self):
         self.sante = 100
         self.hud_vie_barre["frameSize"] = (0, 0.44, 0, 0.048)
@@ -920,6 +1059,7 @@ class MondeJeu:
             self._ecran_mort.destroy()
         if hasattr(self, "_ecran_victoire"):
             self._ecran_victoire.destroy()
+        self.app.taskMgr.add(self.update_reseau, "update_reseau")
     
     def _retour_lobby_mort(self):
         self.sante = 100
@@ -939,6 +1079,7 @@ class MondeJeu:
         self._vague_demarree = False
 
         self._demander_changement_map(0)
+        self.app.taskMgr.add(self.update_reseau, "update_reseau")
         
 
 
@@ -1078,29 +1219,38 @@ class MondeJeu:
 
                     if zid not in self.zombies:
                         # Nouveau zombie : spawn à hauteur 20 (tombe sur le sol via collision)
-                        z = self._spawner_zombie(float(zdata["x"]), float(zdata["y"]), 20.0)
+                        z = self._spawner_zombie(float(zdata["x"]), float(zdata["y"]), MAPS[self.map_actuelle_idx]["spawn"][2] )
                         self.zombies[zid] = z
                     else:
+                        # z = self.zombies[zid]
+                        # prev_x = z.model.getX()
+                        # prev_y = z.model.getY()
+                        # new_x = float(zdata["x"])
+                        # new_y = float(zdata["y"])
+                        # z.model.setX(new_x)
+                        # z.model.setY(new_y)
+                        # z.pv = int(zdata["pv"])
+                        # z._update_barre_vie()
+                        # # Mise à jour orientation et animation selon le déplacement
+                        # dx = new_x - prev_x
+                        # dy = new_y - prev_y
+                        # if abs(dx) > 0.001 or abs(dy) > 0.001:
+                        #     angle = math.degrees(math.atan2(-dx, dy))
+                        #     z.model.setH(angle)
+                        #     if hasattr(z.model, "getCurrentAnim") :
+                        #         if z.model.getCurrentAnim() != "zombie_walk-a":
+                        #             z.model.loop("zombie_walk-a")
+                    
                         z = self.zombies[zid]
-                        prev_x = z.model.getX()
-                        prev_y = z.model.getY()
-                        new_x = float(zdata["x"])
-                        new_y = float(zdata["y"])
-                        z.model.setX(new_x)
-                        z.model.setY(new_y)
+                        z.cible_x = float(zdata["x"])
+                        z.cible_y = float(zdata["y"])
                         z.pv = int(zdata["pv"])
                         z._update_barre_vie()
-                        # Mise à jour orientation et animation selon le déplacement
-                        dx = new_x - prev_x
-                        dy = new_y - prev_y
-                        if abs(dx) > 0.005 or abs(dy) > 0.005:
-                            angle = math.degrees(math.atan2(-dx, dy))
-                            z.model.setH(angle)
-                            if hasattr(z.model, "getCurrentAnim") and z.model.getCurrentAnim() != "zombie_walk-a":
-                                z.model.loop("zombie_walk-a")
-                        else:
-                            if hasattr(z.model, "getCurrentAnim") and z.model.getCurrentAnim() != "neutre":
-                                z.model.loop("neutre")
+                             
+                        # else:
+                        #     if hasattr(z.model, "getCurrentAnim") :
+                        #         if z.model.getCurrentAnim() != "neutre":
+                        #             z.model.loop("neutre")
             else:
                 # Lobby : on détruit les éventuels zombies affichés localement
                 for zombie in list(self.zombies.values()):
