@@ -73,6 +73,7 @@ def _charger_modele_avec_fallback(loader, chemin_principal, fallback="models/smi
 class Zombie:
     def __init__(self,app,chemin,chemin_animation,x,y,z,cTrav,sol_handler):
         self.pv = 100
+        self._cTrav = cTrav
         try:
             self.model = Actor(chemin,{"neutre": chemin_animation,
                                        "zombie_walk-a": chemin_animation,
@@ -152,10 +153,14 @@ class Zombie:
         return self.pv <= 0  # Retourne True si le zombie est mort
     def mourir(self):
         print("[ZOMBIE] Zombie est mort.")
+        try:
+            self._cTrav.removeCollider(self.sol_ray_np)
+        except Exception:
+            pass
+        self.sol_ray_np.removeNode()
         self.model.cleanup()
         self.model.removeNode()
         self.barre_fond.removeNode()
-        self.barre_vie_node.removeNode()
 class MondeJeu:
     def __init__(self, app, client_socket, joueur_id):
         self.app                   = app
@@ -195,7 +200,8 @@ class MondeJeu:
         self.CAMERA_DIST_MIN = 2.0
         self.CAMERA_DIST_MAX = 10.0
         self.camera_pos_lissee = None
-        self.zombies = []
+        self.zombies = {}          # {server_zombie_id: Zombie}
+        self._vague_demarree = False
         self.app.setFrameRateMeter(True)
         self.app.setBackgroundColor(0.53, 0.81, 0.98, 1.0)
         fog = Fog("brouillard")
@@ -260,8 +266,6 @@ class MondeJeu:
 
         
         self.niveau = 1
-        if self.map_actuelle_idx !=0:
-            self._spawn_vague(nombre=self.niveau*3)
         # ── Caméra TPS ────────────────────────────────────────────────────────
         self.app.camera.reparentTo(self.app.render)
         self._update_camera()
@@ -336,36 +340,29 @@ class MondeJeu:
     def _anim_tir(self):
         if hasattr(self.joueur, "play"):
             self.joueur.play("tir")
-    def _spawn_vague(self, nombre=5,rayon=20):
-         for _ in range(nombre):
-             x=random.uniform(-rayon, rayon)
-             y=random.uniform(-rayon, rayon)
-             self.zombies.append(self._spawner_zombie(x, y, 20.0))
-   
     def _spawner_zombie(self, x, y, z):
         return Zombie(self.app, self.chemin_zombie,self.chemin_perso, x, y, z,self.zombie_cTrav,self.zombie_sol_handler) 
     
 
     def _attaquer(self):
-        if hasattr(self.joueur,"play"):
+        if hasattr(self.joueur, "play"):
             self.joueur.play("poing")
         pj = self.joueur.getPos()
-        for zombie in self.zombies:
-            pos_zombie=zombie.model.getPos()
+        for zid, zombie in list(self.zombies.items()):
+            pos_zombie = zombie.model.getPos()
             distance = (pj - pos_zombie).length()
-            if distance < 3.0:  # Portée d'attaque
-                dx= pos_zombie.x - pj.x
-                dy= pos_zombie.y - pj.y
+            if distance < 3.0:
+                dx = pos_zombie.x - pj.x
+                dy = pos_zombie.y - pj.y
                 angle_vers_zombie = math.degrees(math.atan2(dy, dx))
-                angle_diff = abs((self.yaw-angle_vers_zombie + 180) % 360 - 180)    
-                if angle_diff < 90:  # Champ de vision de 120° (60° de chaque côté)
-                    degats = 25
-                    if zombie.prendre_degats(degats):
-                        zombie.mourir()
-                        self.zombies.remove(zombie)
-                        break  # Attaque un seul zombie à la fois
-            else:
-                print(f"[ATTAQUE] Zombie à {distance:.2f} unités - hors de portée.")
+                angle_diff = abs((self.yaw - angle_vers_zombie + 180) % 360 - 180)
+                if angle_diff < 90:
+                    try:
+                        msg = {"type": "attaque_zombie", "zombie_id": zid}
+                        self.client_socket.send((json.dumps(msg) + "\n").encode('utf-8'))
+                    except OSError:
+                        pass
+                    break
     # =========================================================================
     # MAPS
     # =========================================================================
@@ -426,14 +423,13 @@ class MondeJeu:
 
     def _executer_changement_map(self, task, idx):
         """Task différée : effectue le vrai changement de map."""
-        for zombie in self.zombies:
+        for zombie in list(self.zombies.values()):
             zombie.mourir()
         self.zombies.clear()
+        self._vague_demarree = False
         map_fallback = self._charger_map(idx, repositionner=True)
         nom_map = MAPS[idx]["nom"]
 
-        if idx != 0:
-                self._spawn_vague(nombre=self.niveau*3)
         if idx == 0:
             self.musique_lobby = self.app.loader.loadMusic("../Son/son_lobby.wav")
             self.musique_lobby.setLoop(True)
@@ -769,9 +765,8 @@ class MondeJeu:
                 self.vitesse_saut = 0.0  # réinitialisation pour le prochain saut
         
         self._update_camera(dt)
-        for zombie in self.zombies:
-            zombie.suivre_joueur(self.joueur.getPos(), vitesse=2.0, dt=dt)
-
+        # Détection attaque zombie → joueur (position venant du serveur)
+        for zombie in list(self.zombies.values()):
             if zombie._attaquer_joueur():
                 pos_zombie = zombie.model.getPos()
                 dist = (self.joueur.getPos() - pos_zombie).length()
@@ -784,7 +779,8 @@ class MondeJeu:
                     if self.sante <= 0 and not self.mort:
                         self.mort = True
                         self.game_over()
-        if len(self.zombies) == 0 and self.map_actuelle_idx != 0 and not self.mort:
+        if (len(self.zombies) == 0 and self._vague_demarree
+                and self.map_actuelle_idx != 0 and not self.mort):
             self.mort = True
             self._afficher_ecran_victoire()
         self._zombie_sol_counter += 1
@@ -794,7 +790,7 @@ class MondeJeu:
             if self.zombie_sol_handler.getNumEntries() > 0:
                 self.zombie_sol_handler.sortEntries()
                 sol_z = self.zombie_sol_handler.getEntry(0).getSurfacePoint(self.map_node).z
-                for zombie in self.zombies:
+                for zombie in self.zombies.values():
                     zombie.model.setZ(sol_z)
                 
         
@@ -908,19 +904,21 @@ class MondeJeu:
         self.sante = 100
         self.hud_vie_barre["frameSize"] = (0, 0.44, 0, 0.048)
         self.hud_vie_texte.setText("PV  100 / 100")
-        for zombie in self.zombies:
-            zombie.mourir()
-        self.zombies.clear()
-        self._spawn_vague(nombre=self.niveau*3)
-        info= MAPS[self.map_actuelle_idx]
+        info = MAPS[self.map_actuelle_idx]
         sx, sy, sz = info["spawn"]
         self.joueur.setPos(sx, sy, sz)
         self._capturer_souris()
         self.app.taskMgr.add(self.mouvement_joueur, "mouvement_joueur")
         self.mort = False
-        if hasattr(self,"_ecran_mort"):
+        self._vague_demarree = False
+        # Demande une nouvelle vague au serveur (spawne seulement si plus de zombies)
+        try:
+            self.client_socket.send((json.dumps({"type": "rejouer"}) + "\n").encode('utf-8'))
+        except OSError:
+            pass
+        if hasattr(self, "_ecran_mort"):
             self._ecran_mort.destroy()
-        if hasattr(self,"_ecran_victoire"):
+        if hasattr(self, "_ecran_victoire"):
             self._ecran_victoire.destroy()
     
     def _retour_lobby_mort(self):
@@ -935,9 +933,10 @@ class MondeJeu:
             self._ecran_victoire.destroy()
         self.mort = False
 
-        for zombie in self.zombies:
+        for zombie in list(self.zombies.values()):
             zombie.mourir()
         self.zombies.clear()
+        self._vague_demarree = False
 
         self._demander_changement_map(0)
         
@@ -1002,7 +1001,15 @@ class MondeJeu:
 
     def _traiter_donnees(self, data_str):
         try:
-            tous = json.loads(data_str)
+            paquet = json.loads(data_str)
+
+            # Support les deux formats : nouveau {joueurs, zombies} et ancien (dict plat)
+            if "joueurs" in paquet:
+                tous = paquet["joueurs"]
+                zombies_serveur = paquet.get("zombies", {})
+            else:
+                tous = paquet
+                zombies_serveur = {}
 
             # ── Nettoyer les joueurs déconnectés ──────────────────────────
             ids_recus = {str(k) for k in tous.keys() if str(k) != self.mon_id}
@@ -1021,7 +1028,6 @@ class MondeJeu:
                 map_autre = int(data.get("map", 0))
                 meme_map  = (map_autre == self.map_actuelle_idx)
 
-                # Créer le modèle si absent
                 if j_id not in self.autres_joueurs_models:
                     chemin = (self.chemin_perso_fallback
                               if self.chemin_perso_fallback
@@ -1034,7 +1040,7 @@ class MondeJeu:
 
                     model.reparentTo(self.app.render)
                     model.setScale(0.5)
-                    model.hide()   # masqué par défaut, révélé ci-dessous si même map
+                    model.hide()
                     self.autres_joueurs_models[j_id] = model
                     print(f"[RESEAU] Joueur {j_id} est apparu.")
 
@@ -1043,7 +1049,6 @@ class MondeJeu:
                     self.autres_joueurs_maps[j_id] = map_autre
 
                     if meme_map:
-                        # Même map → afficher et synchroniser
                         autre.show()
                         autre.setPos(data["x"], data["y"], data["z"])
                         autre.setH(data["h"])
@@ -1054,8 +1059,53 @@ class MondeJeu:
                             else:
                                 autre.loop(anim_recue)
                     else:
-                        # Map différente → masquer sans détruire le modèle
                         autre.hide()
+
+            # ── Synchroniser les zombies depuis le serveur ─────────────────
+            if self.map_actuelle_idx != 0:
+                ids_zombies_recus = {int(k) for k in zombies_serveur.keys()}
+
+                # Supprimer les zombies absents du snapshot serveur (morts)
+                for zid in list(self.zombies.keys()):
+                    if zid not in ids_zombies_recus:
+                        self.zombies[zid].mourir()
+                        del self.zombies[zid]
+
+                # Créer ou mettre à jour chaque zombie
+                for zid_str, zdata in zombies_serveur.items():
+                    zid = int(zid_str)
+                    self._vague_demarree = True
+
+                    if zid not in self.zombies:
+                        # Nouveau zombie : spawn à hauteur 20 (tombe sur le sol via collision)
+                        z = self._spawner_zombie(float(zdata["x"]), float(zdata["y"]), 20.0)
+                        self.zombies[zid] = z
+                    else:
+                        z = self.zombies[zid]
+                        prev_x = z.model.getX()
+                        prev_y = z.model.getY()
+                        new_x = float(zdata["x"])
+                        new_y = float(zdata["y"])
+                        z.model.setX(new_x)
+                        z.model.setY(new_y)
+                        z.pv = int(zdata["pv"])
+                        z._update_barre_vie()
+                        # Mise à jour orientation et animation selon le déplacement
+                        dx = new_x - prev_x
+                        dy = new_y - prev_y
+                        if abs(dx) > 0.005 or abs(dy) > 0.005:
+                            angle = math.degrees(math.atan2(-dx, dy))
+                            z.model.setH(angle)
+                            if hasattr(z.model, "getCurrentAnim") and z.model.getCurrentAnim() != "zombie_walk-a":
+                                z.model.loop("zombie_walk-a")
+                        else:
+                            if hasattr(z.model, "getCurrentAnim") and z.model.getCurrentAnim() != "neutre":
+                                z.model.loop("neutre")
+            else:
+                # Lobby : on détruit les éventuels zombies affichés localement
+                for zombie in list(self.zombies.values()):
+                    zombie.mourir()
+                self.zombies.clear()
 
         except json.JSONDecodeError:
             pass

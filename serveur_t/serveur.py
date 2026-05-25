@@ -1,20 +1,44 @@
 import socket
 import threading
 import json
+import math
+import random
+import time
 
 HOST              = '0.0.0.0'
 PORT              = 5555
-DISCOVERY_PORT    = 5556   # Port UDP utilisé pour la découverte automatique
+DISCOVERY_PORT    = 5556
 MAX_JOUEURS       = 4
+VITESSE_ZOMBIE    = 2.0
 
 joueurs      = {}
 connections  = {}
 lock         = threading.Lock()
 
+zombies         = {}   # {int zombie_id: {"x": float, "y": float, "pv": int}}
+zombie_lock     = threading.Lock()
+zombie_compteur = 0
+
+
+def _dist2(ax, ay, bx, by):
+    return math.sqrt((ax - bx) ** 2 + (ay - by) ** 2)
+
+
+def spawner_vague(nombre=3, rayon=20):
+    global zombie_compteur
+    with zombie_lock:
+        for _ in range(nombre):
+            zombie_compteur += 1
+            zombies[zombie_compteur] = {
+                "x": random.uniform(-rayon, rayon),
+                "y": random.uniform(-rayon, rayon),
+                "pv": 100,
+            }
+    print(f"[JEU] Vague : {nombre} zombies spawned (total : {len(zombies)})")
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Thread de découverte UDP
-# Le serveur répond à tout broadcast "Z-VILLAGE-DISCOVER" avec son IP et port.
 # ─────────────────────────────────────────────────────────────────────────────
 def thread_discovery():
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -39,15 +63,58 @@ def thread_discovery():
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Diffuse le snapshot à TOUS les clients connectés
+# Broadcast — inclut désormais l'état des zombies
 # ─────────────────────────────────────────────────────────────────────────────
 def broadcast(snapshot):
-    data = (json.dumps(snapshot) + "\n").encode('utf-8')
+    with zombie_lock:
+        z_snap = {
+            k: {"x": round(v["x"], 2), "y": round(v["y"], 2), "pv": v["pv"]}
+            for k, v in zombies.items()
+        }
+    paquet = {"joueurs": snapshot, "zombies": z_snap}
+    data = (json.dumps(paquet) + "\n").encode('utf-8')
     for cid, conn in list(connections.items()):
         try:
             conn.sendall(data)
         except OSError:
             pass
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Thread jeu — déplace les zombies vers le joueur le plus proche
+# ─────────────────────────────────────────────────────────────────────────────
+def boucle_jeu():
+    derniere = time.time()
+    while True:
+        time.sleep(0.1)
+        maintenant = time.time()
+        dt = maintenant - derniere
+        derniere = maintenant
+
+        with lock:
+            joueurs_snap = {k: dict(v) for k, v in joueurs.items()}
+
+        joueurs_combat = {k: v for k, v in joueurs_snap.items()
+                          if v.get("map", 0) != 0}
+        if not joueurs_combat:
+            continue
+
+        with zombie_lock:
+            for z in zombies.values():
+                nearest = min(
+                    joueurs_combat.values(),
+                    key=lambda p: (p["x"] - z["x"]) ** 2 + (p["y"] - z["y"]) ** 2,
+                )
+                dx = nearest["x"] - z["x"]
+                dy = nearest["y"] - z["y"]
+                dist = _dist2(z["x"], z["y"], nearest["x"], nearest["y"])
+                if dist > 1.0:
+                    z["x"] += (dx / dist) * VITESSE_ZOMBIE * dt
+                    z["y"] += (dy / dist) * VITESSE_ZOMBIE * dt
+
+        with lock:
+            snap = dict(joueurs)
+        broadcast(snap)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -57,7 +124,7 @@ def gerer_client(conn, addr, joueur_id):
     print(f"[+] Joueur {joueur_id} connecté depuis {addr}")
 
     with lock:
-        joueurs[joueur_id]     = {"x": 0.0, "y": 0.0, "z": 0.0, "h": 0.0, "anim": "neutre"}
+        joueurs[joueur_id]     = {"x": 0.0, "y": 0.0, "z": 0.0, "h": 0.0, "anim": "neutre", "map": 0}
         connections[joueur_id] = conn
 
     try:
@@ -83,11 +150,58 @@ def gerer_client(conn, addr, joueur_id):
                 if not ligne:
                     continue
                 try:
-                    position = json.loads(ligne)
-                    with lock:
-                        joueurs[joueur_id] = position
-                        snapshot = dict(joueurs)
+                    msg = json.loads(ligne)
+                    msg_type = msg.get("type")
+
+                    if msg_type == "attaque_zombie":
+                        # Un joueur a frappé un zombie
+                        zombie_id = int(msg["zombie_id"])
+                        with zombie_lock:
+                            if zombie_id in zombies:
+                                zombies[zombie_id]["pv"] -= 25
+                                if zombies[zombie_id]["pv"] <= 0:
+                                    del zombies[zombie_id]
+                                    print(f"[JEU] Zombie {zombie_id} éliminé par joueur {joueur_id}")
+                        with lock:
+                            snap = dict(joueurs)
+                        broadcast(snap)
+
+                    elif msg_type == "rejouer":
+                        # Nouvelle vague seulement si aucun zombie n'existe
+                        with zombie_lock:
+                            nb_zombies = len(zombies)
+                        if nb_zombies == 0:
+                            spawner_vague(nombre=3)
+                            with lock:
+                                snap = dict(joueurs)
+                            broadcast(snap)
+
+                    else:
+                        # Mise à jour de position normale
+                        with lock:
+                            ancien_map = joueurs.get(joueur_id, {}).get("map", 0)
+                            nouveau_map = msg.get("map", 0)
+                            joueurs[joueur_id] = msg
+                            snapshot = dict(joueurs)
+
+                        # Spawn des zombies à l'entrée d'une map de combat
+                        if ancien_map == 0 and nouveau_map != 0:
+                            with zombie_lock:
+                                besoin_spawn = not zombies
+                            if besoin_spawn:
+                                spawner_vague(nombre=3)
+
+                        # Nettoyage si tous les joueurs sont sur le Lobby
+                        tous_sur_lobby = all(v.get("map", 0) == 0
+                                             for v in snapshot.values())
+                        if tous_sur_lobby:
+                            with zombie_lock:
+                                if zombies:
+                                    zombies.clear()
+                                    print("[JEU] Tous sur Lobby — zombies supprimés")
+
                         broadcast(snapshot)
+
                 except json.JSONDecodeError:
                     pass
     except (ConnectionResetError, BrokenPipeError, OSError):
@@ -103,9 +217,11 @@ def gerer_client(conn, addr, joueur_id):
 
 
 def demarrer_serveur():
-    # Lancer le thread de découverte UDP en arrière-plan
     t_disc = threading.Thread(target=thread_discovery, daemon=True)
     t_disc.start()
+
+    t_jeu = threading.Thread(target=boucle_jeu, daemon=True)
+    t_jeu.start()
 
     serveur = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     serveur.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
