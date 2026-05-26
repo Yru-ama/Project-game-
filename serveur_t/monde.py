@@ -5,6 +5,7 @@ import select
 import math
 import random
 import time
+from turtle import pos
 from panda3d.core import (
     Filename, AmbientLight, DirectionalLight,
     PointLight,
@@ -57,6 +58,11 @@ MAPS = [
         "touche_num": "3",
     }
 ]
+
+# Chemins globaux des armes utilisés par le code réseau.
+DOSSIER_ACTUEL = os.path.dirname(os.path.abspath(__file__))
+chemin_couteau = Filename.fromOsSpecific(os.path.join(DOSSIER_ACTUEL, "../couteau.glb"))
+chemin_gun = Filename.fromOsSpecific(os.path.join(DOSSIER_ACTUEL, "../gun.glb"))
 
 
 def _charger_modele_avec_fallback(loader, chemin_principal, fallback="models/smiley"):
@@ -204,6 +210,8 @@ class MondeJeu:
         self._souris_capturee  = False
         self._souris_last_x = 0.0
         self._souris_last_y = 0.0
+
+
         
         # Paramètres Caméra TPS
         self.camera_dist = 6.0
@@ -261,6 +269,32 @@ class MondeJeu:
         sx, sy, sz = MAPS[0]["spawn"]
         self.joueur.setPos(sx, sy, sz)
         self.joueur.setScale(0.5)
+        
+        # ── Armes ─────────────────────────────────────────────────────────────────
+        dossier_actuel = os.path.dirname(os.path.abspath(__file__))
+        chemin_couteau = Filename.fromOsSpecific(os.path.join(dossier_actuel, "../couteau.glb"))
+        chemin_gun     = Filename.fromOsSpecific(os.path.join(dossier_actuel, "../gun.glb"))
+
+        self.main_droite = self.joueur.exposeJoint(None, "modelRoot", "Bone.002")
+
+        self.modele_couteau = self.app.loader.loadModel(chemin_couteau)
+        self.modele_couteau.reparentTo(self.main_droite)
+        self.modele_couteau.setPos(0, -0.2, 1.0)
+        self.modele_couteau.setHpr(0, 0, 90)
+        self.modele_couteau.setScale(1.5)
+
+        self.modele_gun = self.app.loader.loadModel(chemin_gun)
+        self.modele_gun.reparentTo(self.main_droite)
+        self.modele_gun.setPos(0, -0.2, 1.0)
+        self.modele_gun.setHpr(-90, 90, -180)
+        self.modele_gun.setScale(0.05)
+        self.modele_gun.hide()
+
+        self.arme_active = "poing"  # "couteau" ou "pistolet"
+        self.balles = []
+        self.autres_joueurs_armes = {}
+
+
         self.joueur.setCollideMask(BitMask32.bit(2))
 
         if not perso_fallback:
@@ -310,6 +344,7 @@ class MondeJeu:
         self.app.accept("space",  self._anim_saut)
         self.app.accept("e",      self._anim_poing)
         self.app.accept("mouse1", self._attaquer)
+        self.app.accept("tab", self._changer_arme)
         self.app.accept("escape", self._toggle_souris)
         self.app.accept("enter",self._set_interaction,[True])
         self.app.accept("enter-up",self._set_interaction,[False])
@@ -357,26 +392,68 @@ class MondeJeu:
     def _spawner_zombie(self, x, y, z):
         return Zombie(self.app, self.chemin_zombie,self.chemin_perso, x, y, z,self.zombie_cTrav,self.zombie_sol_handler) 
     
+    def _changer_arme(self):
+        if self.arme_active == "poing":
+            self.arme_active = "couteau"
+            self.modele_couteau.show()
+            self._afficher_soustitres("Couteau équipé")
+        elif self.arme_active == "couteau":
+            self.arme_active = "pistolet"
+            self.modele_couteau.hide()
+            self.modele_gun.show()
+            self._afficher_soustitres("Pistolet équipé")
+        else:  # pistolet
+            self.arme_active = "poing"
+            self.modele_gun.hide()
+            self._afficher_soustitres("Poings équipés")
+    
+    def _tirer_balle(self):
+        if hasattr(self.joueur, "play"):
+            self.joueur.play("tir")
+        # Direction de tir = direction du joueur
+        angle_rad = math.radians(self.yaw)
+        dx = math.sin(angle_rad)
+        dy = math.cos(angle_rad)
+        pos = self.joueur.getPos()
+
+        # Visuel de la balle
+        cm = CardMaker("balle")
+        cm.setFrame(-0.08, 0.08, -0.08, 0.08)
+        noeud = self.app.render.attachNewNode(cm.generate())
+        noeud.setPos(pos.x, pos.y, pos.z + 1.2)
+        noeud.setColor(1, 0.8, 0, 1)  # jaune
+        noeud.setBillboardPointEye()   # toujours face à la caméra
+
+        balle = {
+            "x": pos.x, "y": pos.y, "z": pos.z + 1.2,
+            "dx": dx, "dy": dy,
+            "distance": 0.0,
+            "noeud": noeud
+        }
+        self.balles.append(balle)
 
     def _attaquer(self):
-        if hasattr(self.joueur, "play"):
-            self.joueur.play("poing")
-        pj = self.joueur.getPos()
-        for zid, zombie in list(self.zombies.items()):
-            pos_zombie = zombie.model.getPos()
-            distance = (pj - pos_zombie).length()
-            if distance < 3.0:
-                dx = pos_zombie.x - pj.x
-                dy = pos_zombie.y - pj.y
-                angle_vers_zombie = math.degrees(math.atan2(dy, dx))
-                angle_diff = abs((self.yaw - angle_vers_zombie + 180) % 360 - 180)
-                if angle_diff < 90:
-                    try:
-                        msg = {"type": "attaque_zombie", "zombie_id": zid}
-                        self.client_socket.send((json.dumps(msg) + "\n").encode('utf-8'))
-                    except OSError:
-                        pass
-                    break
+        if self.arme_active == "pistolet":
+            self._tirer_balle()
+        else:
+            if hasattr(self.joueur, "play"):
+                self.joueur.play("poing")
+            pj = self.joueur.getPos()
+            for zid, zombie in list(self.zombies.items()):
+                pos_zombie = zombie.model.getPos()
+                distance = (pj - pos_zombie).length()
+                if distance < 3.0:
+                    dx = pos_zombie.x - pj.x
+                    dy = pos_zombie.y - pj.y
+                    angle_vers_zombie = math.degrees(math.atan2(dy, dx))
+                    angle_diff = abs((self.yaw - angle_vers_zombie + 180) % 360 - 180)
+                    if angle_diff < 90:
+                        try:
+                            msg = {"type": "attaque_zombie", "zombie_id": zid}
+                            self.client_socket.send((json.dumps(msg) + "\n").encode('utf-8'))
+                        except OSError:
+                            pass
+                        break
     # =========================================================================
     # MAPS
     # =========================================================================
@@ -783,7 +860,20 @@ class MondeJeu:
             self.app.taskMgr.doMethodLater(
                 8.0, lambda t: (self.hud_warn.hide(), t.done)[1], "cacher_warn")
         self._afficher_soustitres("Où suis-je ? Que se passe-t-il ? Vais je trouver de l'eau ici ?")
-    
+
+
+        self.hud_visee = OnscreenText(
+            text="+",
+            pos=(0, 0),
+            scale=0.08,
+            fg=(1, 1, 1, 0.9),
+            shadow=(0, 0, 0, 0.8),
+            align=TextNode.ACenter,
+            parent=a2d,
+            mayChange=False
+        )
+        self.hud_visee.hide()
+            
     def _update_hud_task(self, task):
         ratio = max(0.0, self.sante / 100.0)
         self.hud_vie_barre["frameSize"] = (0, 0.44 * ratio, 0, 0.048)
@@ -928,7 +1018,28 @@ class MondeJeu:
                 for zombie in self.zombies.values():
                     zombie.model.setZ(sol_z)
                 
-        
+        for balle in list(self.balles):
+            vitesse = 30.0
+            balle["x"] += balle["dx"] * vitesse * dt
+            balle["y"] += balle["dy"] * vitesse * dt
+            balle["distance"] += vitesse * dt
+            balle["noeud"].setPos(balle["x"], balle["y"], balle["z"])
+            if balle["distance"] > 50.0:
+                balle["noeud"].removeNode()
+                self.balles.remove(balle)
+                continue
+            for zid, zombie in list(self.zombies.items()):
+                pos_z = zombie.model.getPos()
+                dist = math.sqrt((balle["x"]-pos_z.x)**2 + (balle["y"]-pos_z.y)**2)
+                if dist < 1.0:
+                    try:
+                        msg = {"type": "attaque_zombie", "zombie_id": zid}
+                        self.client_socket.send((json.dumps(msg) + "\n").encode('utf-8'))
+                    except OSError:
+                        pass
+                    balle["noeud"].removeNode()
+                    self.balles.remove(balle)
+                    break
         ## teleportation niveau 2
 
         zones = [
@@ -1101,6 +1212,7 @@ class MondeJeu:
                 "h":    round(self.joueur.getH(), 2),
                 "anim": anim_courante,
                 "map":  self.map_actuelle_idx,   # ← index de la map courante
+                "arme" : self.arme_active,
             }
             self.client_socket.send((json.dumps(ma_pos) + "\n").encode('utf-8'))
         except (BlockingIOError, OSError):
@@ -1194,6 +1306,33 @@ class MondeJeu:
                         autre.setPos(data["x"], data["y"], data["z"])
                         autre.setH(data["h"])
                         anim_recue = data.get("anim", "neutre")
+
+                        # Attacher les armes au modèle de l'autre joueur
+                        main_autre = model.exposeJoint(None, "modelRoot", "Bone.002")
+                        gun_autre = self.app.loader.loadModel(chemin_gun)
+                        gun_autre.reparentTo(main_autre)
+                        gun_autre.setPos(0, -0.2, 1.0)
+                        gun_autre.setHpr(180, -180, -180)
+                        gun_autre.setScale(0.05)
+                        gun_autre.hide()
+                        couteau_autre = self.app.loader.loadModel(chemin_couteau)
+                        couteau_autre.reparentTo(main_autre)
+                        couteau_autre.setPos(0, -0.2, 1.0)
+                        couteau_autre.setHpr(0, 0, 90)
+                        couteau_autre.setScale(1)
+                        couteau_autre.hide()
+                        self.autres_joueurs_armes[j_id] = {"gun": gun_autre, "couteau": couteau_autre}
+
+                        arme_recue = data.get("arme", "poing")
+                        if j_id in self.autres_joueurs_armes:
+                            armes = self.autres_joueurs_armes[j_id]
+                            armes["gun"].hide()
+                            armes["couteau"].hide()
+                            if arme_recue == "pistolet":
+                                armes["gun"].show()
+                            elif arme_recue == "couteau":
+                                armes["couteau"].show()
+
                         if hasattr(autre, "getCurrentAnim") and autre.getCurrentAnim() != anim_recue:
                             if anim_recue in ["saut", "poing", "tir"]:
                                 autre.play(anim_recue)

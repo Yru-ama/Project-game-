@@ -189,7 +189,7 @@ def gerer_client(conn, addr, joueur_id):
                             with zombie_lock:
                                 besoin_spawn = not zombies
                             if besoin_spawn:
-                                nb_zombies = 3 + (nouveau_map ) * 2
+                                nb_zombies = 3 + (nouveau_map - 1) * 2
                                 spawner_vague(nombre=nb_zombies)
 
                         # Nettoyage si tous les joueurs sont sur le Lobby
