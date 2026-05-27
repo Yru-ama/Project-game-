@@ -1,11 +1,11 @@
 import os
+import sys
 import json
 import socket
 import select
 import math
 import random
 import time
-from turtle import pos
 from panda3d.core import (
     Filename, AmbientLight, DirectionalLight,
     PointLight,
@@ -61,14 +61,18 @@ MAPS = [
 
 # Chemins globaux des armes utilisés par le code réseau.
 DOSSIER_ACTUEL = os.path.dirname(os.path.abspath(__file__))
-chemin_couteau = Filename.fromOsSpecific(os.path.join(DOSSIER_ACTUEL, "../couteau.glb"))
-chemin_gun = Filename.fromOsSpecific(os.path.join(DOSSIER_ACTUEL, "../gun.glb"))
+if getattr(sys, 'frozen', False):
+    _DOSSIER_ARMES = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    _DOSSIER_ARMES = os.path.dirname(DOSSIER_ACTUEL)
+chemin_couteau = Filename.fromOsSpecific(os.path.join(_DOSSIER_ARMES, "couteau.glb"))
+chemin_gun     = Filename.fromOsSpecific(os.path.join(_DOSSIER_ARMES, "gun.glb"))
 
 
-def _charger_modele_avec_fallback(loader, chemin_principal, fallback="models/smiley"):
+def _charger_modele_avec_fallback(loader, chemin_principal):
     """
     Tente de charger chemin_principal.
-    Si le chargement échoue, charge le modèle de remplacement.
+    Si le chargement échoue, retourne un NodePath vide plutôt que de planter.
     Retourne (modele, est_fallback:bool).
     """
     try:
@@ -79,25 +83,43 @@ def _charger_modele_avec_fallback(loader, chemin_principal, fallback="models/smi
         print(f"[WARN] Modele vide chargé : {chemin_principal}")
     except Exception as e:
         print(f"[WARN] Impossible de charger {chemin_principal} : {e}")
-
-    print(f"[FALLBACK] Utilisation du modele de remplacement : {fallback}")
-    model = loader.loadModel(fallback)
-    return model, True
+    print(f"[FALLBACK] NodePath vide utilisé à la place de : {chemin_principal}")
+    return NodePath("fallback_vide"), True
 
 class Zombie:
     def __init__(self,app,chemin,chemin_animation,x,y,z,cTrav,sol_handler):
         self.pv = 100
         self._cTrav = cTrav
         try:
-            self.model = Actor(chemin,{"neutre": chemin_animation,
-                                       "zombie_walk-a": chemin_animation,
-                                       "poing": chemin_animation})
+            # ── Chargement du modèle zombie ───────────────────────────────────
+            self.model = Actor(chemin)
+            try:
+                anim_np = app.loader.loadModel(chemin_animation)
+                if anim_np and not anim_np.isEmpty():
+                    # Collecte tous les AnimBundleNodes disponibles
+                    all_bundles = {}
+                    collection = anim_np.findAllMatches("**/+AnimBundleNode")
+                    for i in range(collection.getNumPaths()):
+                        bp = collection.getPath(i)
+                        all_bundles[bp.getName()] = bp
+                    print(f"[Zombie] Bundles disponibles: {list(all_bundles.keys())}")
+
+                    if all_bundles:
+                        first = next(iter(all_bundles.values()))
+                        anim_dict = {
+                            name: all_bundles.get(name, first)
+                            for name in ["neutre", "zombie_walk-a", "poing"]
+                        }
+                        self.model.loadAnims(anim_dict)
+            except Exception as ea:
+                print(f"[WARN] Animations zombie: {ea}")
+
             print(self.model.getAnimNames())
             self.model.loop("neutre")
             print(f"[OK] Acteur zombie chargé : {chemin}")
         except Exception as e:
             print(f"[WARN] Impossible de charger l'acteur zombie : {e}")
-            self.model = app.loader.loadModel("models/smiley")
+            self.model = NodePath("zombie_vide")
         self.model.reparentTo(app.render)
         self.model.setPos(x, y, z)
         self.cible_x = x
@@ -153,7 +175,7 @@ class Zombie:
         maintenant = time.time()
         if not hasattr(self, "_dernier_attak"):
             self._dernier_attak = 0
-        if maintenant - self._dernier_attak >= 0.1:  # Délai d'attaque de 0.1 secondes
+        if maintenant - self._dernier_attak >= 0.1: 
             self._dernier_attak = maintenant
             return True  # Attaque réussie
         return False  # Attaque en cooldown
@@ -167,7 +189,7 @@ class Zombie:
         self.pv -= degats
         self._update_barre_vie()
         print(f"[ZOMBIE] Zombie a pris {degats} dégâts, PV restants : {self.pv}")
-        return self.pv <= 0  # Retourne True si le zombie est mort
+        return self.pv <= 0
     def mourir(self):
         print("[ZOMBIE] Zombie est mort.")
         try:
@@ -193,7 +215,7 @@ class MondeJeu:
         self.map_actuelle_idx     = 0     
         self.map_node             = None  
         self._transition_en_cours = False
-        self.musique_lobby = self.app.loader.loadMusic("../Son/son_lobby.wav")
+        self.musique_lobby = self.app.loader.loadMusic("Son/son_lobby.wav")
         self.musique_lobby.setLoop(True)
         self.musique_lobby.setVolume(0.05)
         self.musique_lobby.play()
@@ -220,7 +242,7 @@ class MondeJeu:
         self.CAMERA_DIST_MIN = 2.0
         self.CAMERA_DIST_MAX = 10.0
         self.camera_pos_lissee = None
-        self.zombies = {}          # {server_zombie_id: Zombie}
+        self.zombies = {}         
         self._vague_demarree = False
         self.app.setFrameRateMeter(True)
         self.app.setBackgroundColor(0.53, 0.81, 0.98, 1.0)
@@ -232,12 +254,14 @@ class MondeJeu:
         self._capturer_souris()
 
         # ── Chemins ───────────────────────────────────────────────────────────
-        dossier_actuel = os.path.dirname(os.path.abspath(__file__))
-        self._dossier_parent = os.path.dirname(dossier_actuel)
+        if getattr(sys, 'frozen', False):
+            self._dossier_parent = os.path.dirname(os.path.abspath(sys.executable))
+        else:
+            dossier_actuel = os.path.dirname(os.path.abspath(__file__))
+            self._dossier_parent = os.path.dirname(dossier_actuel)
 
-        chemin_carte      = Filename.fromOsSpecific(os.path.join(dossier_actuel, "../low_poly_forest_1.glb"))
-        self.chemin_perso = Filename.fromOsSpecific(os.path.join(dossier_actuel, "../animations.glb"))
-        self.chemin_zombie = Filename.fromOsSpecific(os.path.join(dossier_actuel, "../zombie1.glb"))
+        self.chemin_perso  = Filename.fromOsSpecific(os.path.join(self._dossier_parent, "animations.glb"))
+        self.chemin_zombie = Filename.fromOsSpecific(os.path.join(self._dossier_parent, "zombie1.glb"))
 
         # ── Map ───────────────────────────────────────────────────────────────
         map_fallback = self._charger_map(0, repositionner=False)
@@ -271,9 +295,8 @@ class MondeJeu:
         self.joueur.setScale(0.5)
         
         # ── Armes ─────────────────────────────────────────────────────────────────
-        dossier_actuel = os.path.dirname(os.path.abspath(__file__))
-        chemin_couteau = Filename.fromOsSpecific(os.path.join(dossier_actuel, "../couteau.glb"))
-        chemin_gun     = Filename.fromOsSpecific(os.path.join(dossier_actuel, "../gun.glb"))
+        chemin_couteau = Filename.fromOsSpecific(os.path.join(self._dossier_parent, "couteau.glb"))
+        chemin_gun     = Filename.fromOsSpecific(os.path.join(self._dossier_parent, "gun.glb"))
 
         self.main_droite = self.joueur.exposeJoint(None, "modelRoot", "Bone.002")
 
@@ -315,8 +338,6 @@ class MondeJeu:
         # ── Caméra TPS ────────────────────────────────────────────────────────
         self.app.camera.reparentTo(self.app.render)
         self._update_camera()
-        #z= self._spawner_zombie(-13.17,-16.07, 12.0)
-        #self.zombies.append(z)
 
         # ── Lumières ──────────────────────────────────────────────────────────
         alight = AmbientLight("ambiant")
@@ -374,9 +395,9 @@ class MondeJeu:
         self.interaction = etat
     
     def _anim_saut(self):
-        if not self.sauter:      # empêche de re-sauter en l'air
+        if not self.sauter:     
             self.sauter = True
-            self.vitesse_saut = 5.0  # force du saut
+            self.vitesse_saut = 5.0 
         if hasattr(self.joueur, "play"):
             self.joueur.play("saut")
 
@@ -478,7 +499,7 @@ class MondeJeu:
         chemin = self._chemin_map(idx)
 
         self.map_node, map_fallback = _charger_modele_avec_fallback(
-            self.app.loader, chemin, "models/environment"
+            self.app.loader, chemin
         )
         self.map_node.setPos(0, 0, 0)
         self.map_node.reparentTo(self.app.render)
@@ -533,7 +554,7 @@ class MondeJeu:
             else:
                 self.hud_objectifs.setText("Bravo, vous avez visité les 2 maisons !")
             
-            self.musique_lobby = self.app.loader.loadMusic("../Son/son_lobby.wav")
+            self.musique_lobby = self.app.loader.loadMusic("Son/son_lobby.wav")
             self.musique_lobby.setLoop(True)
             self.musique_lobby.setVolume(0.5)
             self.musique_lobby.play()
@@ -931,7 +952,7 @@ class MondeJeu:
             self.joueur.setY(self.joueur.getY() + dy_t * self.vitesse * dt)
             self.joueur.setH(-math.degrees(math.atan2(dx_t, dy_t)))
 
-        # Gestion intelligente de l'animation pour ne pas couper les actions
+        # Gestion de l'animation pour ne pas couper les actions
         if hasattr(self.joueur, "getCurrentAnim"):
             anim_actuelle = self.joueur.getCurrentAnim()
             # On ne change la boucle de mouvement que si on n'est pas en train de faire une action spéciale
@@ -1256,7 +1277,6 @@ class MondeJeu:
         try:
             paquet = json.loads(data_str)
 
-            # Support les deux formats : nouveau {joueurs, zombies} et ancien (dict plat)
             if "joueurs" in paquet:
                 tous = paquet["joueurs"]
                 zombies_serveur = paquet.get("zombies", {})
@@ -1308,7 +1328,7 @@ class MondeJeu:
                         anim_recue = data.get("anim", "neutre")
 
                         # Attacher les armes au modèle de l'autre joueur
-                        main_autre = model.exposeJoint(None, "modelRoot", "Bone.002")
+                        main_autre = autre.exposeJoint(None, "modelRoot", "Bone.002")
                         gun_autre = self.app.loader.loadModel(chemin_gun)
                         gun_autre.reparentTo(main_autre)
                         gun_autre.setPos(0, -0.2, 1.0)

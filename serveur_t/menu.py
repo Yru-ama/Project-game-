@@ -19,7 +19,7 @@ class MenuPrincipal:
         self.serveur_host  = None
 
         self.background = OnscreenImage(
-            image='../Image/image.png',
+            image='Image/image.png',
             parent=self.app.render2d,
             pos=(0, 0, 0),
             scale=(1, 1, 1),
@@ -97,7 +97,7 @@ class MenuPrincipal:
 
         #music
 
-        self.music = self.app.loader.loadSfx("../Son/forest.ogg")
+        self.music = self.app.loader.loadSfx("Son/forest.ogg")
         self.music.setLoop(True)
         self.music.setVolume(0.5)
         self.music.play()
@@ -262,7 +262,7 @@ class IntroStarWars:
 
         # ──LA MUSIQUE ───────────────────────────────────────
         # On charge et on lance la musique de l'intro directement
-        self.music_intro = self.app.loader.loadSfx("../Son/tomomi_kato-improvisation_198-525614.ogg")
+        self.music_intro = self.app.loader.loadSfx("Son/tomomi_kato-improvisation_198-525614.ogg")
         self.music_intro.setLoop(False)
         self.music_intro.setVolume(1.0)
         self.music_intro.play()

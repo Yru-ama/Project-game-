@@ -1,0 +1,346 @@
+﻿# Z-Village — Manuel d'utilisation
+
+> Jeu de survie zombie multijoueur en vue troisième personne  
+> Moteur : Python 3 + Panda3D · Jusqu'à **4 joueurs** en réseau local (LAN)
+
+---
+
+## Sommaire
+
+1. [Prérequis](#1-prérequis)
+2. [Lancer le jeu](#2-lancer-le-jeu)
+3. [Multijoueur en réseau local](#3-multijoueur-en-réseau-local)
+4. [Menu principal](#4-menu-principal)
+5. [Contrôles](#6-contrôles)
+6. [Interface (HUD)](#7-interface-hud)
+7. [Maps et navigation](#8-maps-et-navigation)
+8. [Système de combat](#9-système-de-combat)
+9. [Les Zombies](#10-les-zombies)
+10. [Mort et victoire](#11-mort-et-victoire)
+11. [Réseau — fonctionnement interne](#12-réseau--fonctionnement-interne)
+12. [Dépannage](#13-dépannage)
+
+---
+
+## 1. Prérequis
+
+| Élément | Version minimale |
+|---------|-----------------|
+| Python  | 3.7+ |
+| Panda3D | 1.10+ |
+| OS      | Windows 10/11 |
+| Réseau  | LAN (Wi-Fi ou Ethernet partagé) |
+
+Installer Panda3D si nécessaire :
+```
+pip install panda3d
+```
+
+---
+
+## 2. Lancer le jeu
+
+Double-cliquer sur **`LANCER_CLIENT.bat`** si vous êtes juste un joueur ou sur **’LANCER_HOTE’** si vous hoster le serveur.
+
+Si vous fermer la ou les fenêtres ouvertes après le lancement du script choisis le jeu se ferme.
+
+```
+
+---
+
+## 3. Multijoueur en réseau local
+
+### Rôles
+
+| Machine | Ce qu'elle fait |
+|---------|----------------|
+| **Clients** (jusqu'à 4) | Lancent uniquement `main.py` |
+
+### Étapes pour l'hôte
+
+1. Ouvrir le port pare-feu si nécessaire :  
+   Exécuter **`Ouvrir_port_5555.bat`** en tant qu'administrateur.  
+   *(ouvre les ports TCP 5555 et UDP 5556)*
+
+2. Lancer le serveur :
+   ```
+   python serveur.py
+   ```
+
+3. Communiquer son **adresse IP locale** aux autres joueurs  
+   *(visible dans la console du serveur au démarrage)*
+
+### Étapes pour chaque client
+
+1. Lancer uniquement le jeu :
+   ```
+   python main.py
+   ```
+2. Cliquer sur **Jouer** — le serveur est détecté automatiquement par diffusion UDP.
+
+### Limites
+
+- Maximum **4 joueurs** simultanés
+- Si le serveur est plein, un message `Serveur complet` s'affiche
+- Tous les joueurs doivent être sur le **même réseau local**
+
+---
+
+## 4. Menu principal
+
+```
+┌─────────────────────┐
+│      Z-VILLAGE      │
+│                     │
+│       [Jouer]       │
+│      [Quitter]      │
+│                     │
+│  VERSION 1.0        │
+└─────────────────────┘
+```
+
+- **Jouer** : recherche le serveur par diffusion UDP sur le réseau local, puis se connecte automatiquement.
+- **Quitter** : ferme le jeu.
+
+Un message de statut en bas du menu indique la progression de la connexion (recherche → trouvé → connecté).
+
+---
+
+## 5. Contrôles
+
+### Déplacement
+
+| Touche | Action |
+|--------|--------|
+| `Z` | Avancer |
+| `S` | Reculer |
+| `Q` | Aller à gauche |
+| `D` | Aller à droite |
+| `Espace` | Sauter |
+| `Souris` | Orienter la caméra (haut/bas/gauche/droite) |
+
+### Combat
+
+| Touche | Action |
+|--------|--------|
+| `Clic gauche` | **Attaquer** un zombie (portée : 3 unités, champ 90°) |
+| `Clic droit` | Animation de tir |
+| `E` | Animation de coup de poing |
+
+### Interaction et navigation
+
+| Touche | Action |
+|--------|--------|
+| `Entrée` *(maintenu)* | Interagir avec une zone de téléportation |
+| `Molette haut` | Rapprocher la caméra |
+| `Molette bas` | Éloigner la caméra |
+| `Pavé num. 1` | Téléportation directe → **Lobby** |
+| `Pavé num. 2` | Téléportation directe → **Niveau 1** |
+| `Échap` | Libérer / recapturer la souris |
+
+> **Note** : les touches du pavé numérique nécessitent que **Verr. num.** soit activé.
+
+---
+
+## 7. Interface (HUD)
+
+```
+┌──────────────────────────────────────────────────────┐
+│ Map : Lobby    1:Lobby  2:niveau1       Joueurs : 2  │
+│                                                      │
+│                          +                           │
+│                                                      │
+│ ████████████████░░░░  PV  80 / 100                   │
+│ Joueur #1                       X: 0.0  Y: 0.0  Z: 0.0 │
+│ ZQSD : déplacer | Souris : orienter | …              │
+└──────────────────────────────────────────────────────┘
+```
+
+| Élément | Emplacement | Description |
+|---------|-------------|-------------|
+| **Map courante** | Haut gauche | Nom de la map actuelle |
+| **Raccourcis maps** | Haut gauche (sous la map) | Pavé numérique → nom |
+| **Joueurs sur la map** | Haut droite | Nombre de joueurs présents sur votre map |
+| **Viseur** | Centre | Croix fixe pour viser |
+| **Barre de vie** | Bas gauche | Verte > 50 %, jaune > 25 %, rouge ≤ 25 % |
+| **PV** | Bas gauche | Points de vie exacts (X / 100) |
+| **ID joueur** | Bas gauche | Votre numéro attribué par le serveur |
+| **Position** | Bas droite | Coordonnées X, Y, Z en temps réel |
+| **Notifications** | Centre haut | Messages temporaires (3 secondes) |
+| **Aide** | Bas | Rappel des contrôles (disparaît après 7 s) |
+
+**Barre de vie des zombies** : chaque zombie affiche une barre de vie flottante au-dessus de lui, visible dans un rayon de 40 unités.
+
+---
+
+## 8. Maps et navigation
+
+### Lobby
+
+Zone de départ sans danger. Tous les joueurs apparaissent ici à la connexion.
+
+- Aucun zombie n'y est présent.
+- Sert de point de rassemblement entre les parties.
+- Accessible à tout moment via `Pavé num. 1`.
+
+### Niveau 1 — Forêt
+
+Zone de combat. Les zombies apparaissent dès qu'un joueur y arrive.
+
+- **3 zombies** spawns à l'entrée (partagés entre tous les joueurs présents).
+- Accessible via `Pavé num. 2` ou par la **zone de téléportation** dans le Lobby.
+
+### Zone de téléportation (Lobby → Niveau 1)
+
+Une zone de téléportation est présente dans le Lobby (coordonnées approximatives **X: -2.4, Y: 20.4**).
+
+1. Approchez-vous de la zone — une notification cyan apparaît.
+2. **Maintenez `Entrée`** pour vous téléporter au Niveau 1.
+
+---
+
+## 9. Système de combat
+
+### Attaquer un zombie
+
+1. **Positionnez-vous** à moins de **3 unités** d'un zombie.
+2. **Orientez-vous** vers lui (il doit être dans votre champ de vision de 90°).
+3. **Cliquez gauche** — votre personnage frappe et envoie un signal au serveur.
+
+| Paramètre | Valeur |
+|-----------|--------|
+| Portée | 3 unités |
+| Champ de vision | 90° de part et d'autre du regard |
+| Dégâts par coup | 25 PV |
+| PV d'un zombie | 100 |
+| Coups pour tuer | 4 |
+
+
+### Dégâts reçus
+
+Les zombies attaquent automatiquement en s'approchant à moins d'**1,5 unité** du joueur.
+
+| Paramètre | Valeur |
+|-----------|--------|
+| Dégâts par attaque zombie | 10 PV |
+| PV du joueur | 100 |
+
+---
+
+## 10. Les Zombies
+
+### Comportement
+
+- Les zombies se déplacent vers le **joueur le plus proche** d'eux.
+- Vitesse de déplacement : **2 unités / seconde**.
+- Les collisions avec les décors et les joueurs sont gérées : les zombies traversent les murs.
+- L'état des zombies (position, PV) est géré par le **serveur** et partagé entre tous les joueurs.
+
+### Cycle de vie
+
+```
+Joueur entre sur Niveau 1
+        │
+        ▼
+Serveur spawne 3 zombies
+        │
+        ▼
+Zombies se déplacent vers les joueurs
+        │
+    ┌───┴───┐
+    │       │
+Joueur    Zombie
+frappe    attaque
+    │       │
+Zombie    Joueur
+perd PV   perd PV
+    │
+Zombie à 0 PV
+    │
+    ▼
+Supprimé du serveur
+(tous les joueurs voient la mort)
+    │
+Tous les zombies morts ?
+    │
+    ▼
+  VICTOIRE
+```
+
+### Barre de vie
+
+Chaque zombie affiche une **barre de vie flottante** :
+
+- 🟩 Verte → pleine santé
+- 🟥 Rouge partielle → zombie blessé
+- Disparaît quand le zombie meurt
+
+---
+
+## 11. Mort et victoire
+
+### Mort du joueur
+
+Si vos PV tombent à **0**, l'écran de mort s'affiche :
+
+```
+┌─────────────────────┐
+│   VOUS ÊTES MORT    │
+│                     │
+│      [Rejouer]      │
+│  [Retour au Lobby]  │
+└─────────────────────┘
+```
+
+- **Rejouer** : réapparition au point de spawn de la map avec 100 PV. Si des zombies sont encore présents, la vague continue. Si tous les zombies sont morts, une nouvelle vague est demandée au serveur.
+- **Retour au Lobby** : retour en zone sûre, PV remis à 100.
+
+### Victoire
+
+Quand **tous les zombies** du niveau sont éliminés :
+
+```
+┌─────────────────────┐
+│   NIVEAU TERMINÉ !  │
+│                     │
+│      [Rejouer]      │
+│  [Retour au Lobby]  │
+└─────────────────────┘
+```
+
+- **Rejouer** : nouvelle vague de zombies spawne, la partie reprend.
+- **Retour au Lobby** : retour à la zone de départ.
+
+---
+
+## 13. Dépannage
+
+### Le jeu ne trouve pas de serveur
+
+- Vérifiez que le serveur est bien lancé sur la machine hôte.
+- Vérifiez que les deux machines sont sur le **même réseau local**.
+- Exécutez **`Ouvrir_port_5555.bat`** en administrateur sur la machine hôte.
+- Vérifiez que l'antivirus ne bloque pas Python.
+
+### Message "Serveur complet"
+
+Le serveur accepte au maximum **4 joueurs**. Attendez qu'un joueur se déconnecte.
+
+### Les zombies n'apparaissent pas
+
+Entrez sur une map de combat (Niveau 1). Les zombies ne spawent que sur des maps hors Lobby. Si vous revenez au Lobby, les zombies sont supprimés jusqu'au prochain retour sur la map de combat.
+
+### Le jeu est lent / faibles FPS
+
+- Vérifiez que vous avez une carte graphique compatible OpenGL.
+- Fermez les autres applications gourmandes.
+- Si les modèles apparaissent blancs/plats, la carte graphique ne supporte pas le pipeline actuel — contactez les développeurs.
+
+### La souris est bloquée dans la fenêtre
+
+Appuyer sur `Échap` pour libérer le curseur. Re-appuyer sur `Échap` pour le recapturer.
+
+---
+
+*Manuel rédigé pour Z-Village v1.0*
+

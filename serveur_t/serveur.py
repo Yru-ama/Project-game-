@@ -63,7 +63,7 @@ def thread_discovery():
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Broadcast — inclut désormais l'état des zombies
+# Broadcast (envoie d'infos à tous les clients)
 # ─────────────────────────────────────────────────────────────────────────────
 def broadcast(snapshot):
     with zombie_lock:
