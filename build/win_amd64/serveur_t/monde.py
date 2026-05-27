@@ -93,11 +93,6 @@ class Zombie:
         try:
             # ── Chargement du modèle zombie ───────────────────────────────────
             self.model = Actor(chemin)
-
-            # ── Chargement des animations via le loader Python (.glb patché) ──
-            # On évite le C++ loader (qui ne gère pas .glb dans l'exe gelé)
-            # en pré-chargeant le fichier d'animations comme NodePath, puis en
-            # passant chaque AnimBundleNode directement à loadAnims.
             try:
                 anim_np = app.loader.loadModel(chemin_animation)
                 if anim_np and not anim_np.isEmpty():
@@ -110,8 +105,6 @@ class Zombie:
                     print(f"[Zombie] Bundles disponibles: {list(all_bundles.keys())}")
 
                     if all_bundles:
-                        # Associe chaque nom d'anim au bundle du même nom,
-                        # ou au premier bundle si le nom exact n'existe pas.
                         first = next(iter(all_bundles.values()))
                         anim_dict = {
                             name: all_bundles.get(name, first)
@@ -182,7 +175,7 @@ class Zombie:
         maintenant = time.time()
         if not hasattr(self, "_dernier_attak"):
             self._dernier_attak = 0
-        if maintenant - self._dernier_attak >= 0.1:  # Délai d'attaque de 0.1 secondes
+        if maintenant - self._dernier_attak >= 0.1: 
             self._dernier_attak = maintenant
             return True  # Attaque réussie
         return False  # Attaque en cooldown
@@ -196,7 +189,7 @@ class Zombie:
         self.pv -= degats
         self._update_barre_vie()
         print(f"[ZOMBIE] Zombie a pris {degats} dégâts, PV restants : {self.pv}")
-        return self.pv <= 0  # Retourne True si le zombie est mort
+        return self.pv <= 0
     def mourir(self):
         print("[ZOMBIE] Zombie est mort.")
         try:
@@ -249,7 +242,7 @@ class MondeJeu:
         self.CAMERA_DIST_MIN = 2.0
         self.CAMERA_DIST_MAX = 10.0
         self.camera_pos_lissee = None
-        self.zombies = {}          # {server_zombie_id: Zombie}
+        self.zombies = {}         
         self._vague_demarree = False
         self.app.setFrameRateMeter(True)
         self.app.setBackgroundColor(0.53, 0.81, 0.98, 1.0)
@@ -261,9 +254,6 @@ class MondeJeu:
         self._capturer_souris()
 
         # ── Chemins ───────────────────────────────────────────────────────────
-        # Dans l'exe gelé (sys.frozen=True), sys.executable pointe vers
-        # MonJeu_Client.exe dans win_amd64/ — c'est là que sont tous les assets.
-        # En développement, les assets sont dans le dossier parent de serveur_t/.
         if getattr(sys, 'frozen', False):
             self._dossier_parent = os.path.dirname(os.path.abspath(sys.executable))
         else:
@@ -348,8 +338,6 @@ class MondeJeu:
         # ── Caméra TPS ────────────────────────────────────────────────────────
         self.app.camera.reparentTo(self.app.render)
         self._update_camera()
-        #z= self._spawner_zombie(-13.17,-16.07, 12.0)
-        #self.zombies.append(z)
 
         # ── Lumières ──────────────────────────────────────────────────────────
         alight = AmbientLight("ambiant")
@@ -407,9 +395,9 @@ class MondeJeu:
         self.interaction = etat
     
     def _anim_saut(self):
-        if not self.sauter:      # empêche de re-sauter en l'air
+        if not self.sauter:     
             self.sauter = True
-            self.vitesse_saut = 5.0  # force du saut
+            self.vitesse_saut = 5.0 
         if hasattr(self.joueur, "play"):
             self.joueur.play("saut")
 
@@ -964,7 +952,7 @@ class MondeJeu:
             self.joueur.setY(self.joueur.getY() + dy_t * self.vitesse * dt)
             self.joueur.setH(-math.degrees(math.atan2(dx_t, dy_t)))
 
-        # Gestion intelligente de l'animation pour ne pas couper les actions
+        # Gestion de l'animation pour ne pas couper les actions
         if hasattr(self.joueur, "getCurrentAnim"):
             anim_actuelle = self.joueur.getCurrentAnim()
             # On ne change la boucle de mouvement que si on n'est pas en train de faire une action spéciale
@@ -1276,6 +1264,7 @@ class MondeJeu:
             model.removeNode()
         self.autres_joueurs_models.clear()
         self.autres_joueurs_maps.clear()
+        self.autres_joueurs_armes.clear()
         try:
             OnscreenText(
                 text="Déconnecté du serveur", pos=(0, 0), scale=0.08,
@@ -1289,7 +1278,6 @@ class MondeJeu:
         try:
             paquet = json.loads(data_str)
 
-            # Support les deux formats : nouveau {joueurs, zombies} et ancien (dict plat)
             if "joueurs" in paquet:
                 tous = paquet["joueurs"]
                 zombies_serveur = paquet.get("zombies", {})
@@ -1304,6 +1292,7 @@ class MondeJeu:
                     self.autres_joueurs_models[j_id].removeNode()
                     del self.autres_joueurs_models[j_id]
                     self.autres_joueurs_maps.pop(j_id, None)
+                    self.autres_joueurs_armes.pop(j_id, None)
                     print(f"[RESEAU] Joueur {j_id} a quitté la partie.")
 
             # ── Créer / Mettre à jour les autres joueurs ──────────────────
@@ -1328,20 +1317,12 @@ class MondeJeu:
                     model.setScale(0.5)
                     model.hide()
                     self.autres_joueurs_models[j_id] = model
-                    print(f"[RESEAU] Joueur {j_id} est apparu.")
 
-                if j_id in self.autres_joueurs_models:
-                    autre = self.autres_joueurs_models[j_id]
-                    self.autres_joueurs_maps[j_id] = map_autre
-
-                    if meme_map:
-                        autre.show()
-                        autre.setPos(data["x"], data["y"], data["z"])
-                        autre.setH(data["h"])
-                        anim_recue = data.get("anim", "neutre")
-
-                        # Attacher les armes au modèle de l'autre joueur
-                        main_autre = autre.exposeJoint(None, "modelRoot", "Bone.002")
+                    # ── Attacher les armes UNE SEULE FOIS à la création ───────
+                    # (pas à chaque frame : évite l'empilement de centaines de
+                    #  modèles et la fuite mémoire associée)
+                    try:
+                        main_autre = model.exposeJoint(None, "modelRoot", "Bone.002")
                         gun_autre = self.app.loader.loadModel(chemin_gun)
                         gun_autre.reparentTo(main_autre)
                         gun_autre.setPos(0, -0.2, 1.0)
@@ -1355,7 +1336,21 @@ class MondeJeu:
                         couteau_autre.setScale(1)
                         couteau_autre.hide()
                         self.autres_joueurs_armes[j_id] = {"gun": gun_autre, "couteau": couteau_autre}
+                    except Exception as e:
+                        print(f"[WARN] Armes joueur {j_id} : {e}")
+                    print(f"[RESEAU] Joueur {j_id} est apparu.")
 
+                if j_id in self.autres_joueurs_models:
+                    autre = self.autres_joueurs_models[j_id]
+                    self.autres_joueurs_maps[j_id] = map_autre
+
+                    if meme_map:
+                        autre.show()
+                        autre.setPos(data["x"], data["y"], data["z"])
+                        autre.setH(data["h"])
+                        anim_recue = data.get("anim", "neutre")
+
+                        # ── Synchroniser la visibilité de l'arme (chaque frame) ─
                         arme_recue = data.get("arme", "poing")
                         if j_id in self.autres_joueurs_armes:
                             armes = self.autres_joueurs_armes[j_id]

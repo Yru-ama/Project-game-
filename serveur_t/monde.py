@@ -1264,6 +1264,7 @@ class MondeJeu:
             model.removeNode()
         self.autres_joueurs_models.clear()
         self.autres_joueurs_maps.clear()
+        self.autres_joueurs_armes.clear()
         try:
             OnscreenText(
                 text="Déconnecté du serveur", pos=(0, 0), scale=0.08,
@@ -1291,6 +1292,7 @@ class MondeJeu:
                     self.autres_joueurs_models[j_id].removeNode()
                     del self.autres_joueurs_models[j_id]
                     self.autres_joueurs_maps.pop(j_id, None)
+                    self.autres_joueurs_armes.pop(j_id, None)
                     print(f"[RESEAU] Joueur {j_id} a quitté la partie.")
 
             # ── Créer / Mettre à jour les autres joueurs ──────────────────
@@ -1315,20 +1317,12 @@ class MondeJeu:
                     model.setScale(0.5)
                     model.hide()
                     self.autres_joueurs_models[j_id] = model
-                    print(f"[RESEAU] Joueur {j_id} est apparu.")
 
-                if j_id in self.autres_joueurs_models:
-                    autre = self.autres_joueurs_models[j_id]
-                    self.autres_joueurs_maps[j_id] = map_autre
-
-                    if meme_map:
-                        autre.show()
-                        autre.setPos(data["x"], data["y"], data["z"])
-                        autre.setH(data["h"])
-                        anim_recue = data.get("anim", "neutre")
-
-                        # Attacher les armes au modèle de l'autre joueur
-                        main_autre = autre.exposeJoint(None, "modelRoot", "Bone.002")
+                    # ── Attacher les armes UNE SEULE FOIS à la création ───────
+                    # (pas à chaque frame : évite l'empilement de centaines de
+                    #  modèles et la fuite mémoire associée)
+                    try:
+                        main_autre = model.exposeJoint(None, "modelRoot", "Bone.002")
                         gun_autre = self.app.loader.loadModel(chemin_gun)
                         gun_autre.reparentTo(main_autre)
                         gun_autre.setPos(0, -0.2, 1.0)
@@ -1342,7 +1336,21 @@ class MondeJeu:
                         couteau_autre.setScale(1)
                         couteau_autre.hide()
                         self.autres_joueurs_armes[j_id] = {"gun": gun_autre, "couteau": couteau_autre}
+                    except Exception as e:
+                        print(f"[WARN] Armes joueur {j_id} : {e}")
+                    print(f"[RESEAU] Joueur {j_id} est apparu.")
 
+                if j_id in self.autres_joueurs_models:
+                    autre = self.autres_joueurs_models[j_id]
+                    self.autres_joueurs_maps[j_id] = map_autre
+
+                    if meme_map:
+                        autre.show()
+                        autre.setPos(data["x"], data["y"], data["z"])
+                        autre.setH(data["h"])
+                        anim_recue = data.get("anim", "neutre")
+
+                        # ── Synchroniser la visibilité de l'arme (chaque frame) ─
                         arme_recue = data.get("arme", "poing")
                         if j_id in self.autres_joueurs_armes:
                             armes = self.autres_joueurs_armes[j_id]
