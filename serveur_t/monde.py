@@ -1115,8 +1115,11 @@ class MondeJeu:
     
     
     def _afficher_ecran_victoire(self):
-        self.musique_zombie.stop()
-        self.victoire=self.app.loader.loadSfx("Son/son_victoire.ogg")
+        try:
+            self.musique_zombie.stop()
+        except Exception:
+            pass
+        self.victoire = self.app.loader.loadSfx("Son/son_victoire.ogg")
         self.victoire.setVolume(0.5)
         self.victoire.play()
         self._est_mort = True  # empêche de relancer plusieurs fois
@@ -1166,9 +1169,12 @@ class MondeJeu:
         self.niveau_completes.add(self.map_actuelle_idx)
 
     def game_over(self):
-        self.musique_zombie.stop()
-        self.game_over=self.app.loader.loadSfx("Son/game_over_sound.ogg")
-        self.game_over.play()
+        try:
+            self.musique_zombie.stop()
+        except Exception:
+            pass
+        self._son_game_over = self.app.loader.loadSfx("Son/game_over_sound.ogg")
+        self._son_game_over.play()
         self._ecran_mort = DirectFrame(
         frameColor=(0.85, 0.75, 0.55, 0.5),
         frameSize=(-0.7, 0.7, -0.5, 0.5),
@@ -1213,10 +1219,6 @@ class MondeJeu:
         self.app.taskMgr.remove("mouvement_joueur")
         self.app.taskMgr.remove("update_reseau")
     def _rejouer(self):
-        if hasattr(self, "musique_zombie"):
-            self.musique_zombie.play()
-        if hasattr(self, "game_over"):
-            self.game_over.stop()
         self.sante = 100
         self.hud_vie_barre["frameSize"] = (0, 0.44, 0, 0.048)
         self.hud_vie_texte.setText("PV  100 / 100")
@@ -1242,15 +1244,13 @@ class MondeJeu:
         self.app.taskMgr.add(self.update_reseau, "update_reseau")
     
     def _retour_lobby_mort(self):
-        self.game_over.stop()
         self.sante = 100
         self.hud_vie_barre["frameSize"] = (0, 0.44, 0, 0.048)
         self.hud_vie_texte.setText("PV  100 / 100")
         self._capturer_souris()
-        self.app.taskMgr.add(self.mouvement_joueur, "mouvement_joueur")
-        if hasattr(self,"_ecran_mort"):
+        if hasattr(self, "_ecran_mort"):
             self._ecran_mort.destroy()
-        if hasattr(self,"_ecran_victoire"):
+        if hasattr(self, "_ecran_victoire"):
             self._ecran_victoire.destroy()
         self.mort = False
 
@@ -1260,6 +1260,9 @@ class MondeJeu:
         self._vague_demarree = False
 
         self._demander_changement_map(0)
+        self.app.taskMgr.remove("mouvement_joueur")
+        self.app.taskMgr.add(self.mouvement_joueur, "mouvement_joueur")
+        self.app.taskMgr.remove("update_reseau")
         self.app.taskMgr.add(self.update_reseau, "update_reseau")
         
 

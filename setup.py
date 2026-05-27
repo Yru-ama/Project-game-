@@ -11,11 +11,11 @@ setup(
                 '**/*.ogg',
                 '**/*.mp3',
                 '*.txt',
-                'serveur_t/*.py',
+                'Site web/**/*',
             ],
             
             'exclude_patterns': [
-                'Site web/**/*', 
+                'serveur_t/*.py', 
                 '**/*.bat',      
                 '.gitignore',
             ],
