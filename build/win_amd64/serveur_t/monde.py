@@ -175,7 +175,7 @@ class Zombie:
         maintenant = time.time()
         if not hasattr(self, "_dernier_attak"):
             self._dernier_attak = 0
-        if maintenant - self._dernier_attak >= 0.1: 
+        if maintenant - self._dernier_attak >= 0.05: 
             self._dernier_attak = maintenant
             return True  # Attaque réussie
         return False  # Attaque en cooldown
@@ -215,6 +215,8 @@ class MondeJeu:
         self.map_actuelle_idx     = 0     
         self.map_node             = None  
         self._transition_en_cours = False
+        self.frapper_zombie= self.app.loader.loadSfx("Son/coup-de-poing.ogg")
+        self.frapper_zombie.setVolume(0.5)
         self.musique_lobby = self.app.loader.loadMusic("Son/son_lobby.wav")
         self.musique_lobby.setLoop(True)
         self.musique_lobby.setVolume(0.05)
@@ -395,18 +397,28 @@ class MondeJeu:
         self.interaction = etat
     
     def _anim_saut(self):
-        if not self.sauter:     
+        self.sauter_=self.app.loader.loadSfx("Son/sauter.ogg")    
+        self.sauter_.setVolume(0.5)
+        if not self.sauter:
+            self.sauter_.play()     
             self.sauter = True
             self.vitesse_saut = 5.0 
         if hasattr(self.joueur, "play"):
             self.joueur.play("saut")
 
     def _anim_poing(self):
+        self.coup_couteau=self.app.loader.loadSfx("Son/couteau.ogg")
+        self.coup_couteau.setVolume(0.5)
         if hasattr(self.joueur, "play"):
             self.joueur.play("poing")
+            if self.arme_active == "couteau":
+                self.coup_couteau.play()
     
     def _anim_tir(self):
+        self.tirer=self.app.loader.loadSfx("Son/universfield_gunshot-352466-_1.ogg")
+        self.tirer.setVolume(0.5)
         if hasattr(self.joueur, "play"):
+            self.tirer.play()
             self.joueur.play("tir")
    
    
@@ -429,6 +441,9 @@ class MondeJeu:
             self._afficher_soustitres("Poings équipés")
     
     def _tirer_balle(self):
+        self.tirer=self.app.loader.loadSfx("Son/tirer_pistolet.ogg")
+        self.tirer.setVolume(0.5)
+        self.tirer.play()
         if hasattr(self.joueur, "play"):
             self.joueur.play("tir")
         # Direction de tir = direction du joueur
@@ -459,11 +474,17 @@ class MondeJeu:
         else:
             if hasattr(self.joueur, "play"):
                 self.joueur.play("poing")
+            if self.arme_active == "couteau":
+                self.coup_couteau=self.app.loader.loadSfx("Son/couteu.ogg")
+                self.coup_couteau.setVolume(0.5)
+                self.coup_couteau.play()
             pj = self.joueur.getPos()
             for zid, zombie in list(self.zombies.items()):
                 pos_zombie = zombie.model.getPos()
                 distance = (pj - pos_zombie).length()
                 if distance < 3.0:
+                    if self.arme_active=="poing":
+                        self.frapper_zombie.play()
                     dx = pos_zombie.x - pj.x
                     dy = pos_zombie.y - pj.y
                     angle_vers_zombie = math.degrees(math.atan2(dy, dx))
@@ -575,27 +596,36 @@ class MondeJeu:
         else:
             if hasattr(self, "musique_lobby"):
                 self.musique_lobby.stop()
-        if idx == 1:
-            self._afficher_soustitres("Purée il y a des zombies attentions")
-        if idx == 2:
-            fog = Fog("brouillard")
-            fog.setColor(0.05, 0.05, 0.03)
-            fog.setExpDensity(0.05)
-            self.app.render.setFog(fog)
-            self.app.setBackgroundColor(0.02, 0.02, 0.02, 1.0)
-            self.app.render.setLightOff()
-            plight = PointLight("lampe_joueur")
-            plight.setColor((1, 0.9, 0.7, 1))      # teinte chaude/jaune
-            plight.setAttenuation((1, 0.02, 0.001))  # (constante, linéaire, quadratique) → portée courte
-            self.plight_np = self.joueur.attachNewNode(plight)  # attaché AU joueur
-            self.plight_np.setPos(0, 0, 3)         # légèrement au dessus
-            self.app.render.setLight(self.plight_np)
-            self._afficher_soustitres("Waaa encore des zombies c'est trop !!")
-        else:
-            if hasattr(self, "plight_np") and not self.plight_np.isEmpty():
-                self.app.render.clearLight(self.plight_np)
-                self.plight_np.removeNode()
-                del self.plight_np
+            if idx == 1:
+                self._afficher_soustitres("Purée il y a des zombies attentions")
+                self.musique_zombie=self.app.loader.loadMusic("Son/musique_niveau.ogg")
+                self.musique_zombie.setLoop(True)
+                self.musique_zombie.setVolume(0.5)  
+                self.musique_zombie.play()  
+            if idx == 2:
+                self.musique_zombie=self.app.loader.loadMusic("Son/musique_niveau.ogg")
+                self.musique_zombie.setLoop(True)
+                self.musique_zombie.setVolume(0.5)
+                self.musique_zombie.play()
+                self._afficher_soustitres("Il y a un autre zombie ici !")
+                fog = Fog("brouillard")
+                fog.setColor(0.05, 0.05, 0.03)
+                fog.setExpDensity(0.05)
+                self.app.render.setFog(fog)
+                self.app.setBackgroundColor(0.02, 0.02, 0.02, 1.0)
+                self.app.render.setLightOff()
+                plight = PointLight("lampe_joueur")
+                plight.setColor((1, 0.9, 0.7, 1))      # teinte chaude/jaune
+                plight.setAttenuation((1, 0.02, 0.001))  # (constante, linéaire, quadratique) → portée courte
+                self.plight_np = self.joueur.attachNewNode(plight)  # attaché AU joueur
+                self.plight_np.setPos(0, 0, 3)         # légèrement au dessus
+                self.app.render.setLight(self.plight_np)
+                self._afficher_soustitres("Waaa encore des zombies c'est trop !!")
+            else:
+                if hasattr(self, "plight_np") and not self.plight_np.isEmpty():
+                    self.app.render.clearLight(self.plight_np)
+                    self.plight_np.removeNode()
+                    del self.plight_np
             self.app.render.setLightOff()
             alight=AmbientLight("ambiant")
             alight.setColor((0.4,0.4,0.55,1))
@@ -941,10 +971,14 @@ class MondeJeu:
             yaw_r = math.radians(self.yaw)
             fx, fy = math.sin(yaw_r), math.cos(yaw_r)
             dx_t = dy_t = 0.0
-            if self.direction["avant"]:   dx_t += fx;  dy_t += fy
-            if self.direction["arriere"]: dx_t -= fx;  dy_t -= fy
-            if self.direction["gauche"]:  dx_t -= fy;  dy_t += fx
-            if self.direction["droite"]:  dx_t += fy;  dy_t -= fx
+            if self.direction["avant"]:  
+                 dx_t += fx;  dy_t += fy
+            if self.direction["arriere"]: 
+                dx_t -= fx;  dy_t -= fy
+            if self.direction["gauche"]:  
+                dx_t -= fy;  dy_t += fx
+            if self.direction["droite"]:  
+                dx_t += fy;  dy_t -= fx
             lng = math.sqrt(dx_t**2 + dy_t**2)
             if lng > 0:
                 dx_t /= lng; dy_t /= lng
@@ -1081,6 +1115,10 @@ class MondeJeu:
     
     
     def _afficher_ecran_victoire(self):
+        self.musique_zombie.stop()
+        self.victoire=self.app.loader.loadSfx("Son/son_victoire.ogg")
+        self.victoire.setVolume(0.5)
+        self.victoire.play()
         self._est_mort = True  # empêche de relancer plusieurs fois
         self.app.taskMgr.remove("mouvement_joueur")
         self._ecran_victoire = DirectFrame(
@@ -1128,6 +1166,9 @@ class MondeJeu:
         self.niveau_completes.add(self.map_actuelle_idx)
 
     def game_over(self):
+        self.musique_zombie.stop()
+        self.game_over=self.app.loader.loadSfx("Son/game_over_sound.ogg")
+        self.game_over.play()
         self._ecran_mort = DirectFrame(
         frameColor=(0.85, 0.75, 0.55, 0.5),
         frameSize=(-0.7, 0.7, -0.5, 0.5),
@@ -1172,6 +1213,10 @@ class MondeJeu:
         self.app.taskMgr.remove("mouvement_joueur")
         self.app.taskMgr.remove("update_reseau")
     def _rejouer(self):
+        if hasattr(self, "musique_zombie"):
+            self.musique_zombie.play()
+        if hasattr(self, "game_over"):
+            self.game_over.stop()
         self.sante = 100
         self.hud_vie_barre["frameSize"] = (0, 0.44, 0, 0.048)
         self.hud_vie_texte.setText("PV  100 / 100")
@@ -1179,6 +1224,8 @@ class MondeJeu:
         sx, sy, sz = info["spawn"]
         self.joueur.setPos(sx, sy, sz)
         self._capturer_souris()
+
+        self.app.taskMgr.remove("mouvement_joueur")
         self.app.taskMgr.add(self.mouvement_joueur, "mouvement_joueur")
         self.mort = False
         self._vague_demarree = False
@@ -1191,9 +1238,11 @@ class MondeJeu:
             self._ecran_mort.destroy()
         if hasattr(self, "_ecran_victoire"):
             self._ecran_victoire.destroy()
+        self.app.taskMgr.remove("update_reseau")
         self.app.taskMgr.add(self.update_reseau, "update_reseau")
     
     def _retour_lobby_mort(self):
+        self.game_over.stop()
         self.sante = 100
         self.hud_vie_barre["frameSize"] = (0, 0.44, 0, 0.048)
         self.hud_vie_texte.setText("PV  100 / 100")
