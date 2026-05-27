@@ -24,18 +24,6 @@
 [Actor node OK] C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\zombie1.glb
 [GLTF] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\animations.glb
 [OK] Chargé: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\animations.glb
-[Actor] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\zombie1.glb
-[Actor node OK] C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\zombie1.glb
-[GLTF] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\animations.glb
-[OK] Chargé: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\animations.glb
-[Actor] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\zombie1.glb
-[Actor node OK] C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\zombie1.glb
-[GLTF] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\animations.glb
-[OK] Chargé: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\animations.glb
-[Actor] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\zombie1.glb
-[Actor node OK] C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\zombie1.glb
-[GLTF] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\animations.glb
-[OK] Chargé: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\animations.glb
 [GLTF] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\Lobby.glb
 [OK] Chargé: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\Lobby.glb
 [GLTF] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\backroom.glb
@@ -62,31 +50,3 @@
 [OK] Chargé: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\animations.glb
 [GLTF] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\Lobby.glb
 [OK] Chargé: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\Lobby.glb
-[OK] Module gltf importé
-[OK] GltfLoader enregistré dans LoaderFileTypeRegistry
-[OK] Loader.loadModel patché
-[OK] Actor.loadModel patché
-[OK] Module gltf importé
-[OK] GltfLoader enregistré dans LoaderFileTypeRegistry
-[OK] Loader.loadModel patché
-[OK] Actor.loadModel patché
-[GLTF] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\Lobby.glb
-[OK] Chargé: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\Lobby.glb
-[Actor] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\animations.glb
-[Actor node OK] C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\animations.glb
-[GLTF] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\couteau.glb
-[OK] Chargé: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\couteau.glb
-[GLTF] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\gun.glb
-[OK] Chargé: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\gun.glb
-[OK] Module gltf importé
-[OK] GltfLoader enregistré dans LoaderFileTypeRegistry
-[OK] Loader.loadModel patché
-[OK] Actor.loadModel patché
-[GLTF] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\Lobby.glb
-[OK] Chargé: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\Lobby.glb
-[Actor] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\animations.glb
-[Actor node OK] C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\animations.glb
-[GLTF] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\couteau.glb
-[OK] Chargé: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\couteau.glb
-[GLTF] Chargement: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\gun.glb
-[OK] Chargé: C:\Users\savio\Desktop\1er JEU\Project-game-\build\win_amd64\gun.glb
