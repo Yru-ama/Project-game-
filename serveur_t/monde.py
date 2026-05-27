@@ -552,7 +552,7 @@ class MondeJeu:
             elif 2 in self.niveau_completes and 1 not in self.niveau_completes:
                 self.hud_objectifs.setText("il vous manque une maison à visiter...")
             else:
-                self.hud_objectifs.setText("Bravo, vous avez visité les 2 maisons !")
+                self.hud_objectifs.setText("Decidemment il n'y a plus d'eau dans ce village !")
             
             self.musique_lobby = self.app.loader.loadMusic("Son/son_lobby.wav")
             self.musique_lobby.setLoop(True)
@@ -578,7 +578,6 @@ class MondeJeu:
         if idx == 1:
             self._afficher_soustitres("Purée il y a des zombies attentions")
         if idx == 2:
-            self._afficher_soustitres("Waaa encore des zombies c'est trop !!")
             fog = Fog("brouillard")
             fog.setColor(0.05, 0.05, 0.03)
             fog.setExpDensity(0.05)
@@ -591,6 +590,7 @@ class MondeJeu:
             self.plight_np = self.joueur.attachNewNode(plight)  # attaché AU joueur
             self.plight_np.setPos(0, 0, 3)         # légèrement au dessus
             self.app.render.setLight(self.plight_np)
+            self._afficher_soustitres("Waaa encore des zombies c'est trop !!")
         else:
             if hasattr(self, "plight_np") and not self.plight_np.isEmpty():
                 self.app.render.clearLight(self.plight_np)
